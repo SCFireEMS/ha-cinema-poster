@@ -45,7 +45,7 @@ def _build_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sc
         )
 
     fields[
-        vol.Required(
+        vol.Optional(
             CONF_MEDIA_PLAYERS,
             default=defaults.get(CONF_MEDIA_PLAYERS, []),
         )
@@ -144,13 +144,12 @@ class CinemaPosterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            players = user_input.get(CONF_MEDIA_PLAYERS, [])
-            if not players:
-                errors[CONF_MEDIA_PLAYERS] = "no_media_players"
-            else:
-                title = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip()
-                user_input[CONF_NAME] = title
-                return self.async_create_entry(title=title, data=user_input)
+            title = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip()
+            user_input[CONF_NAME] = title
+            user_input[CONF_MEDIA_PLAYERS] = list(
+                user_input.get(CONF_MEDIA_PLAYERS, [])
+            )
+            return self.async_create_entry(title=title, data=user_input)
 
         return self.async_show_form(
             step_id="user",
@@ -178,11 +177,10 @@ class CinemaPosterOptionsFlow(config_entries.OptionsFlow):
         current = {**self.config_entry.data, **self.config_entry.options}
 
         if user_input is not None:
-            players = user_input.get(CONF_MEDIA_PLAYERS, [])
-            if not players:
-                errors[CONF_MEDIA_PLAYERS] = "no_media_players"
-            else:
-                return self.async_create_entry(title="", data=user_input)
+            user_input[CONF_MEDIA_PLAYERS] = list(
+                user_input.get(CONF_MEDIA_PLAYERS, [])
+            )
+            return self.async_create_entry(title="", data=user_input)
 
         return self.async_show_form(
             step_id="init",

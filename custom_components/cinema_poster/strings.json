@@ -3,10 +3,10 @@
     "step": {
       "user": {
         "title": "Set up Cinema Poster",
-        "description": "Choose the media players to watch (in priority order) and customize your theater lightbox marquee and Coming Soon standby posters.",
+        "description": "Register the Cinema Poster Lovelace card and optionally configure a multi-player priority sensor. You can also bind individual dashboard cards directly to a single media_player entity.",
         "data": {
           "name": "Display Name",
-          "media_players": "Media Players (priority order)",
+          "media_players": "Media Players (optional, priority order)",
           "marquee_playing": "Playing Marquee Header",
           "marquee_paused": "Paused Marquee Header",
           "marquee_idle": "Standby Marquee Header",
@@ -16,7 +16,7 @@
           "fallback_posters": "Coming Soon / Fallback Posters (one per line)"
         },
         "data_description": {
-          "media_players": "The first actively playing player is displayed. When multiple players are active, you can switch rooms directly on the poster card.",
+          "media_players": "Optional. Select media players if you want a combined multi-player sensor; leave empty if you plan to pick a single media player directly on each dashboard card.",
           "fallback_posters": "Enter one per line as '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank to use built-in cinema marquee slides."
         }
       }

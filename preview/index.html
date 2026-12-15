@@ -218,6 +218,19 @@
     </div>
 
     <div class="section">
+      <div class="section-title">Card Source Entity</div>
+      <label class="field">
+        Bind Card To
+        <select id="optSourceEntity">
+          <option value="media_player.home_theater_plex" selected>Single: Home Theater (Plex)</option>
+          <option value="media_player.living_room_apple_tv">Single: Living Room (Apple TV+)</option>
+          <option value="media_player.bedroom_jellyfin">Single: Bedroom (Jellyfin)</option>
+          <option value="sensor.cinema_poster_now_playing">Multi-Player Sensor (All Rooms)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="section">
       <div class="section-title">Simulated Media Players (Priority Order)</div>
       <div id="playersList"></div>
       <button type="button" id="btnAllIdle">Set All Players Idle (Coming Soon)</button>
@@ -408,8 +421,13 @@
         app_name: "Plex",
         state: "playing",
         title: "Solaris Horizon",
+        series_title: null,
+        season: null,
+        episode: null,
         subtitle: "Home Theater",
         content_type: "movie",
+        video_resolution: "4k",
+        audio_codec: "atmos",
         badges: ["FEATURE FILM", "PLEX", "4K UHD", "DOLBY ATMOS"],
         poster_url: POSTER_SOLARIS,
         duration: 8040,
@@ -421,9 +439,14 @@
         name: "Living Room",
         app_name: "Apple TV+",
         state: "paused",
-        title: "Midnight Frequency",
+        title: "The Last Signal",
+        series_title: "Midnight Frequency",
+        season: 2,
+        episode: 7,
         subtitle: "S02 · E07 — The Last Signal",
         content_type: "episode",
+        video_resolution: "dolby vision",
+        audio_codec: "",
         badges: ["EPISODE", "APPLE TV+", "DOLBY VISION"],
         poster_url: ART_MIDNIGHT_LANDSCAPE,
         duration: 3420,
@@ -436,8 +459,13 @@
         app_name: "Jellyfin",
         state: "idle",
         title: "Velvet Shadow",
+        series_title: null,
+        season: null,
+        episode: null,
         subtitle: "Bedroom",
         content_type: "movie",
+        video_resolution: "1080p",
+        audio_codec: "5.1",
         badges: ["FEATURE FILM", "JELLYFIN", "1080P", "SURROUND"],
         poster_url: POSTER_NOIR,
         duration: 6780,
@@ -558,12 +586,37 @@
       };
     }
 
+    function buildHassStates() {
+      const states = {
+        "sensor.cinema_poster_now_playing": buildSensorState(),
+      };
+      players.forEach((p) => {
+        states[p.entity_id] = {
+          entity_id: p.entity_id,
+          state: p.state,
+          attributes: {
+            friendly_name: p.name,
+            app_name: p.app_name,
+            media_title: p.title,
+            media_series_title: p.series_title,
+            media_season: p.season,
+            media_episode: p.episode,
+            media_content_type: p.content_type,
+            video_resolution: p.video_resolution,
+            audio_codec: p.audio_codec,
+            entity_picture: p.state === "idle" ? null : p.poster_url,
+            media_duration: p.duration,
+            media_position: p.position,
+            media_position_updated_at: p.position_updated_at,
+          },
+        };
+      });
+      return states;
+    }
+
     function pushHassUpdate() {
-      const sensor = buildSensorState();
       card.hass = {
-        states: {
-          "sensor.cinema_poster_now_playing": sensor,
-        },
+        states: buildHassStates(),
         callService(domain, service, data) {
           if (domain === "cinema_poster" && service === "select_player") {
             pinnedPlayerId = data.entity_id;
@@ -591,9 +644,10 @@
     }
 
     function applyCardConfig() {
+      const selectedEntity = document.getElementById("optSourceEntity").value;
       card.setConfig({
         type: "custom:cinema-poster-card",
-        entity: "sensor.cinema_poster_now_playing",
+        entity: selectedEntity,
         theme: document.getElementById("optTheme").value,
         panel_mode: true,
         poster_fit: document.getElementById("optFit").value,
@@ -604,6 +658,8 @@
         show_progress: true,
         show_badges: true,
         show_player_switcher: true,
+        fallback_posters: fallbacks,
+        fallback_interval: 30,
       });
 
       const vp = document.getElementById("optViewport").value;
@@ -648,15 +704,20 @@
     });
 
     document.getElementById("btnNextFallback").addEventListener("click", () => {
-      fallbackIndex = (fallbackIndex + 1) % fallbacks.length;
-      pushHassUpdate();
+      const selectedEntity = document.getElementById("optSourceEntity").value;
+      if (selectedEntity.startsWith("sensor.")) {
+        fallbackIndex = (fallbackIndex + 1) % fallbacks.length;
+        pushHassUpdate();
+      } else if (typeof card._nextFallback === "function") {
+        card._nextFallback();
+      }
     });
 
     card.addEventListener("hass-more-info", (ev) => {
       showToast(`Home Assistant more-info: ${ev.detail.entityId}`);
     });
 
-    ["optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap"].forEach((id) => {
+    ["optSourceEntity", "optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap"].forEach((id) => {
       document.getElementById(id).addEventListener("change", applyCardConfig);
     });
 

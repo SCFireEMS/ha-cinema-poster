@@ -6,7 +6,7 @@
  * custom integration sensor or directly with media_player entities.
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.0";
 
 const DEFAULT_CONFIG = {
   entity: "",
@@ -24,10 +24,205 @@ const DEFAULT_CONFIG = {
   show_controls: false,
   tap_action: "more-info", // more-info | controls | none
   glow_intensity: "medium", // none | subtle | medium | strong
+  include_paused: true,
   marquee_playing: "",
   marquee_paused: "",
   marquee_idle: "",
+  fallback_posters: "",
+  fallback_interval: 30,
 };
+
+const BUILTIN_FALLBACK_POSTERS = [
+  {
+    title: "FEATURE PRESENTATION",
+    subtitle: "Waiting for the next showing",
+    image_url: "",
+    tagline: "START PLAYBACK ON THIS MEDIA PLAYER",
+    accent: "gold",
+  },
+  {
+    title: "COMING SOON",
+    subtitle: "Matinee & Evening Showings",
+    image_url: "",
+    tagline: "HOME THEATER LIGHTBOX",
+    accent: "crimson",
+  },
+  {
+    title: "NOW IN THEATERS",
+    subtitle: "Lights down · Sound up",
+    image_url: "",
+    tagline: "ADD CUSTOM POSTERS IN CARD SETTINGS",
+    accent: "amber",
+  },
+];
+
+const CONTENT_TYPE_LABELS = {
+  movie: "FEATURE FILM",
+  video: "FEATURE FILM",
+  tvshow: "SERIES",
+  episode: "EPISODE",
+  season: "SERIES",
+  music: "SOUNDTRACK",
+  track: "SOUNDTRACK",
+  channel: "LIVE TV",
+  playlist: "PLAYLIST",
+};
+
+const BADGE_PATTERNS = [
+  [/\b(4k|2160p|uhd)\b/i, "4K UHD"],
+  [/\b(1080p|fhd)\b/i, "1080P"],
+  [/\b(dolby[\s._-]*vision|dovi|dv)\b/i, "DOLBY VISION"],
+  [/\b(hdr10\+|hdr10|hdr)\b/i, "HDR"],
+  [/\b(atmos|truehd)\b/i, "DOLBY ATMOS"],
+  [/\b(dts[\s._-]*x|dts[\s._-]*hd)\b/i, "DTS:X"],
+  [/\b(5\.1|7\.1)\b/i, "SURROUND"],
+];
+
+function looksLikeUrl(value) {
+  const lowered = String(value || "").toLowerCase();
+  return (
+    lowered.startsWith("http://") ||
+    lowered.startsWith("https://") ||
+    lowered.startsWith("/local/") ||
+    lowered.startsWith("/api/") ||
+    lowered.startsWith("/cinema_poster/") ||
+    lowered.startsWith("data:image/")
+  );
+}
+
+function titleFromUrl(url) {
+  if (!url) return "Coming Soon";
+  const cleaned = String(url).split("?")[0].replace(/\/+$/, "");
+  const filename = cleaned.split("/").pop() || "";
+  const stem = filename.includes(".") ? filename.slice(0, filename.lastIndexOf(".")) : filename;
+  const words = stem.replace(/[_\-]+/g, " ").trim();
+  if (!words) return "Coming Soon";
+  return words.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function parsePosterLine(line) {
+  const parts = line.split("|").map((p) => p.trim());
+  if (parts.length === 1) {
+    if (!parts[0]) return null;
+    return {
+      title: titleFromUrl(parts[0]),
+      subtitle: "Coming Soon",
+      image_url: parts[0],
+      tagline: "",
+      accent: "gold",
+    };
+  }
+  if (parts.length === 2) {
+    if (looksLikeUrl(parts[1])) {
+      return {
+        title: parts[0] || titleFromUrl(parts[1]),
+        subtitle: "",
+        image_url: parts[1],
+        tagline: "",
+        accent: "gold",
+      };
+    }
+    return {
+      title: parts[0],
+      subtitle: parts[1],
+      image_url: "",
+      tagline: "",
+      accent: "gold",
+    };
+  }
+  const [title, subtitle, imageUrl, tagline = ""] = parts;
+  if (!title && !imageUrl) return null;
+  return {
+    title: title || titleFromUrl(imageUrl),
+    subtitle: subtitle || "",
+    image_url: imageUrl || "",
+    tagline: tagline || "",
+    accent: "gold",
+  };
+}
+
+function parseFallbackPosters(raw) {
+  if (!raw) return BUILTIN_FALLBACK_POSTERS;
+  const items = [];
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (entry && typeof entry === "object") {
+        const imageUrl = String(entry.image_url || "").trim();
+        const title = String(entry.title || "").trim();
+        if (imageUrl || title) {
+          items.push({
+            title: title || titleFromUrl(imageUrl),
+            subtitle: String(entry.subtitle || "").trim(),
+            image_url: imageUrl,
+            tagline: String(entry.tagline || "").trim(),
+            accent: String(entry.accent || "gold").trim() || "gold",
+          });
+        }
+      } else if (typeof entry === "string" && entry.trim()) {
+        const parsed = parsePosterLine(entry.trim());
+        if (parsed) items.push(parsed);
+      }
+    }
+  } else {
+    for (const rawLine of String(raw).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const parsed = parsePosterLine(line);
+      if (parsed) items.push(parsed);
+    }
+  }
+  return items.length > 0 ? items : BUILTIN_FALLBACK_POSTERS;
+}
+
+function formatEpisodeLabel(season, episode) {
+  const parts = [];
+  if (season !== null && season !== undefined && String(season).trim() !== "") {
+    const s = String(season).trim();
+    parts.push(/^\d+$/.test(s) ? `S${s.padStart(2, "0")}` : `S${s}`);
+  }
+  if (episode !== null && episode !== undefined && String(episode).trim() !== "") {
+    const e = String(episode).trim();
+    parts.push(/^\d+$/.test(e) ? `E${e.padStart(2, "0")}` : `E${e}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function extractBadgesFromPlayer(attrs) {
+  const badges = [];
+  const ct = attrs.media_content_type ? String(attrs.media_content_type).toLowerCase() : "";
+  if (ct && CONTENT_TYPE_LABELS[ct]) {
+    badges.push(CONTENT_TYPE_LABELS[ct]);
+  }
+  if (attrs.app_name && typeof attrs.app_name === "string" && attrs.app_name.trim()) {
+    const appUpper = attrs.app_name.trim().toUpperCase();
+    if (!badges.includes(appUpper)) {
+      badges.push(appUpper);
+    }
+  }
+  const hints = [];
+  for (const key of [
+    "video_resolution",
+    "media_video_resolution",
+    "video_codec",
+    "audio_codec",
+    "audio_channels",
+    "media_content_id",
+    "media_title",
+    "source",
+  ]) {
+    if (attrs[key] !== null && attrs[key] !== undefined) {
+      hints.push(String(attrs[key]));
+    }
+  }
+  if (attrs.is_hdr === true) hints.push("HDR");
+  const combined = hints.join(" ");
+  for (const [pattern, label] of BADGE_PATTERNS) {
+    if (pattern.test(combined) && !badges.includes(label)) {
+      badges.push(label);
+    }
+  }
+  return badges.slice(0, 5);
+}
 
 function formatTimecode(totalSeconds) {
   if (totalSeconds === null || totalSeconds === undefined || Number.isNaN(Number(totalSeconds))) {
@@ -856,6 +1051,10 @@ class CinemaPosterCard extends HTMLElement {
     this._currentPosterUrl = null;
     this._currentSnapshot = null;
     this._tickTimer = null;
+    this._localFallbackTimer = null;
+    this._localFallbackIndex = 0;
+    this._localPinnedPlayer = null;
+    this._parsedFallbacks = BUILTIN_FALLBACK_POSTERS;
     this._controlsVisible = false;
     this._controlsHideTimer = null;
   }
@@ -867,18 +1066,31 @@ class CinemaPosterCard extends HTMLElement {
   static getStubConfig(hass) {
     let detectedEntity = "";
     if (hass && hass.states) {
-      const match = Object.keys(hass.states).find((id) => {
-        if (!id.startsWith("sensor.")) return false;
-        const attrs = hass.states[id]?.attributes || {};
-        return "marquee_text" in attrs && "configured_players" in attrs;
+      const playerIds = Object.keys(hass.states)
+        .filter((id) => id.startsWith("media_player."))
+        .sort();
+      const activePlayer = playerIds.find((id) => {
+        const st = hass.states[id]?.state;
+        return st === "playing" || st === "paused";
       });
-      if (match) {
-        detectedEntity = match;
+      if (activePlayer) {
+        detectedEntity = activePlayer;
+      } else if (playerIds.length > 0) {
+        detectedEntity = playerIds[0];
+      } else {
+        const sensorMatch = Object.keys(hass.states).find((id) => {
+          if (!id.startsWith("sensor.")) return false;
+          const attrs = hass.states[id]?.attributes || {};
+          return "marquee_text" in attrs && "configured_players" in attrs;
+        });
+        if (sensorMatch) {
+          detectedEntity = sensorMatch;
+        }
       }
     }
     return {
       type: "custom:cinema-poster-card",
-      entity: detectedEntity || "sensor.cinema_poster_now_playing",
+      entity: detectedEntity || "media_player.living_room",
       theme: "classic",
       panel_mode: true,
       poster_fit: "auto",
@@ -896,7 +1108,7 @@ class CinemaPosterCard extends HTMLElement {
     }
     if (!config.entity && (!Array.isArray(config.media_players) || config.media_players.length === 0)) {
       throw new Error(
-        "Configure either 'entity' (e.g. sensor.cinema_poster_now_playing) or 'media_players'."
+        "Configure 'entity' (a media_player.* or Cinema Poster sensor.*) or 'media_players'."
       );
     }
 
@@ -905,7 +1117,15 @@ class CinemaPosterCard extends HTMLElement {
       ...config,
     };
 
+    this._parsedFallbacks = parseFallbackPosters(this._config.fallback_posters);
+    if (this._localFallbackIndex >= this._parsedFallbacks.length) {
+      this._localFallbackIndex = 0;
+    }
+
     this._applyHostAttributes();
+    if (this.isConnected) {
+      this._startFallbackTimer();
+    }
     if (this._rendered) {
       this._updateView();
     }
@@ -928,6 +1148,7 @@ class CinemaPosterCard extends HTMLElement {
       this._renderSkeleton();
     }
     this._startTicker();
+    this._startFallbackTimer();
     if (this._hass) {
       this._updateView();
     }
@@ -935,6 +1156,7 @@ class CinemaPosterCard extends HTMLElement {
 
   disconnectedCallback() {
     this._stopTicker();
+    this._stopFallbackTimer();
     if (this._controlsHideTimer) {
       clearTimeout(this._controlsHideTimer);
       this._controlsHideTimer = null;
@@ -960,6 +1182,28 @@ class CinemaPosterCard extends HTMLElement {
     if (this._tickTimer !== null) {
       window.clearInterval(this._tickTimer);
       this._tickTimer = null;
+    }
+  }
+
+  _startFallbackTimer() {
+    this._stopFallbackTimer();
+    const intervalSec = Number(this._config.fallback_interval ?? 30);
+    if (intervalSec <= 0 || this._parsedFallbacks.length <= 1) {
+      return;
+    }
+    this._localFallbackTimer = window.setInterval(() => {
+      if (this._currentSnapshot?.source === "direct" && this._currentSnapshot?.mode === "idle") {
+        this._localFallbackIndex =
+          (this._localFallbackIndex + 1) % this._parsedFallbacks.length;
+        this._updateView();
+      }
+    }, Math.max(5, intervalSec) * 1000);
+  }
+
+  _stopFallbackTimer() {
+    if (this._localFallbackTimer !== null) {
+      window.clearInterval(this._localFallbackTimer);
+      this._localFallbackTimer = null;
     }
   }
 
@@ -1117,9 +1361,11 @@ class CinemaPosterCard extends HTMLElement {
       return null;
     }
 
-    // Mode 1: Connected to Cinema Poster integration sensor
-    if (this._config.entity) {
-      const sensorState = this._hass.states[this._config.entity];
+    const configuredEntity = String(this._config.entity || "").trim();
+
+    // Mode 1: Connected to a Cinema Poster integration sensor (multi-player priority)
+    if (configuredEntity && configuredEntity.startsWith("sensor.")) {
+      const sensorState = this._hass.states[configuredEntity];
       if (sensorState) {
         const a = sensorState.attributes || {};
         const mode = a.mode || sensorState.state || "idle";
@@ -1152,46 +1398,71 @@ class CinemaPosterCard extends HTMLElement {
       }
     }
 
-    // Mode 2: Standalone direct media_players list fallback
-    const playerIds = Array.isArray(this._config.media_players)
-      ? this._config.media_players
-      : [];
+    // Mode 2: Single media_player entity (entity: media_player.xxx) or direct media_players list
+    const playerIds =
+      configuredEntity && !configuredEntity.startsWith("sensor.")
+        ? [configuredEntity]
+        : Array.isArray(this._config.media_players)
+          ? this._config.media_players
+          : [];
+
+    const includePaused = this._config.include_paused !== false;
     const activeStates = [];
-    let chosen = null;
 
     for (const id of playerIds) {
       const st = this._hass.states[id];
       if (!st) continue;
-      if (st.state === "playing" || st.state === "buffering" || st.state === "paused") {
+      if (st.state === "playing" || st.state === "buffering") {
+        activeStates.push(st);
+      } else if (includePaused && st.state === "paused") {
         activeStates.push(st);
       }
     }
 
-    chosen =
-      activeStates.find((s) => s.state === "playing" || s.state === "buffering") ||
-      activeStates[0] ||
-      null;
+    let chosen = null;
+    if (this._localPinnedPlayer) {
+      chosen = activeStates.find((s) => s.entity_id === this._localPinnedPlayer) || null;
+      if (!chosen) {
+        this._localPinnedPlayer = null;
+      }
+    }
+    if (!chosen) {
+      chosen =
+        activeStates.find((s) => s.state === "playing" || s.state === "buffering") ||
+        activeStates[0] ||
+        null;
+    }
 
     if (!chosen) {
+      const fallbacks = this._parsedFallbacks || BUILTIN_FALLBACK_POSTERS;
+      const count = fallbacks.length;
+      const idx = count > 0 ? this._localFallbackIndex % count : 0;
+      const slide = count > 0 ? fallbacks[idx] : BUILTIN_FALLBACK_POSTERS[0];
+      const imageUrl = slide.image_url || null;
+
+      // Show the bound room/player name in the marquee standby label if single-player
+      const boundState = playerIds.length === 1 ? this._hass.states[playerIds[0]] : null;
+      const boundName = boundState?.attributes?.friendly_name || "";
+
       return {
         source: "direct",
         mode: "idle",
         marqueeText: this._config.marquee_idle || "COMING SOON",
-        title: "FEATURE PRESENTATION",
-        subtitle: "Start playback on any media player",
-        tagline: "HOME THEATER LIGHTBOX",
-        posterUrl: null,
-        playerEntityId: null,
-        playerName: "",
-        playerState: "idle",
+        title: slide.title || "COMING SOON",
+        subtitle: slide.subtitle || (boundName ? `${boundName} · Standby` : ""),
+        tagline: slide.tagline || (boundName ? boundName.toUpperCase() : "HOME THEATER LIGHTBOX"),
+        posterUrl: imageUrl,
+        playerEntityId: playerIds.length === 1 ? playerIds[0] : null,
+        playerName: boundName,
+        playerState: boundState?.state || "idle",
         duration: null,
         position: null,
         positionUpdatedAt: null,
-        badges: [],
+        badges: imageUrl ? ["COMING SOON"] : [],
         activePlayers: [],
-        fallbackIndex: 0,
-        fallbackCount: 1,
-        fallbackAccent: "gold",
+        fallbackIndex: idx,
+        fallbackCount: count,
+        fallbackAccent: slide.accent || "gold",
         entryId: null,
       };
     }
@@ -1200,24 +1471,34 @@ class CinemaPosterCard extends HTMLElement {
     const isPlaying = chosen.state === "playing" || chosen.state === "buffering";
     const mode = isPlaying ? "playing" : "paused";
     const series = attrs.media_series_title;
-    const title = series || attrs.media_title || attrs.app_name || attrs.friendly_name || chosen.entity_id;
-    const subtitle = series
-      ? [
-          attrs.media_season != null ? `S${String(attrs.media_season).padStart(2, "0")}` : "",
-          attrs.media_episode != null ? `E${String(attrs.media_episode).padStart(2, "0")}` : "",
-          attrs.media_title || "",
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : attrs.friendly_name || "";
+    const mediaTitle = attrs.media_title;
+    const episodeLabel = formatEpisodeLabel(attrs.media_season, attrs.media_episode);
+    const artist = attrs.media_artist;
+    const album = attrs.media_album_name;
+    const friendlyName = attrs.friendly_name || chosen.entity_id;
 
-    const badges = [];
-    if (attrs.media_content_type) {
-      badges.push(String(attrs.media_content_type).toUpperCase());
+    let title = "";
+    let subtitle = "";
+    if (series) {
+      title = String(series);
+      subtitle = [episodeLabel, mediaTitle].filter(Boolean).join(" — ");
+    } else if (mediaTitle) {
+      title = String(mediaTitle);
+      if (artist && album) {
+        subtitle = `${artist} · ${album}`;
+      } else if (artist) {
+        subtitle = String(artist);
+      } else if (album) {
+        subtitle = String(album);
+      } else {
+        subtitle = String(friendlyName);
+      }
+    } else {
+      title = String(attrs.app_name || friendlyName);
+      subtitle = attrs.app_name ? String(friendlyName) : "";
     }
-    if (attrs.app_name) {
-      badges.push(String(attrs.app_name).toUpperCase());
-    }
+
+    const badges = extractBadgesFromPlayer(attrs);
 
     return {
       source: "direct",
@@ -1230,7 +1511,7 @@ class CinemaPosterCard extends HTMLElement {
       tagline: "",
       posterUrl: attrs.entity_picture || attrs.entity_picture_local || null,
       playerEntityId: chosen.entity_id,
-      playerName: attrs.friendly_name || chosen.entity_id,
+      playerName: friendlyName,
       playerState: chosen.state,
       duration: attrs.media_duration ?? null,
       position: attrs.media_position ?? null,
@@ -1241,8 +1522,8 @@ class CinemaPosterCard extends HTMLElement {
         name: s.attributes?.friendly_name || s.entity_id,
         state: s.state,
       })),
-      fallbackIndex: 0,
-      fallbackCount: 0,
+      fallbackIndex: this._localFallbackIndex,
+      fallbackCount: (this._parsedFallbacks || BUILTIN_FALLBACK_POSTERS).length,
       fallbackAccent: "gold",
       entryId: null,
     };
@@ -1267,7 +1548,9 @@ class CinemaPosterCard extends HTMLElement {
     this.$.marqueeBar.classList.toggle("hidden", !this._config.show_marquee);
     this.$.marqueeTitle.textContent = snap.marqueeText;
     this.$.statusDot.className = `status-dot ${snap.mode}`;
-    this.$.marqueeRoom.textContent = isIdle ? "STANDBY" : snap.playerName || "";
+    this.$.marqueeRoom.textContent = isIdle
+      ? snap.playerName || "STANDBY"
+      : snap.playerName || "";
 
     // 2. Poster Artwork / Art Deco Fallback
     if (hasPosterImage) {
@@ -1321,7 +1604,6 @@ class CinemaPosterCard extends HTMLElement {
     if (
       this._config.show_player_switcher &&
       !isIdle &&
-      snap.source === "sensor" &&
       snap.activePlayers.length > 1
     ) {
       this.$.playerSwitcher.classList.remove("hidden");
@@ -1552,6 +1834,11 @@ class CinemaPosterCard extends HTMLElement {
   }
 
   _selectPlayer(entityId) {
+    if (this._currentSnapshot?.source === "direct") {
+      this._localPinnedPlayer = entityId;
+      this._updateView();
+      return;
+    }
     if (!this._hass) return;
     const payload = { entity_id: entityId };
     if (this._currentSnapshot?.entryId) {
@@ -1561,6 +1848,15 @@ class CinemaPosterCard extends HTMLElement {
   }
 
   _nextFallback() {
+    if (this._currentSnapshot?.source === "direct") {
+      const count = (this._parsedFallbacks || BUILTIN_FALLBACK_POSTERS).length;
+      if (count > 1) {
+        this._localFallbackIndex = (this._localFallbackIndex + 1) % count;
+        this._startFallbackTimer();
+        this._updateView();
+      }
+      return;
+    }
     if (!this._hass || this._currentSnapshot?.source !== "sensor") return;
     const payload = {};
     if (this._currentSnapshot?.entryId) {
@@ -1614,7 +1910,9 @@ const EDITOR_STYLES = `
   }
 
   select,
-  input[type="text"] {
+  input[type="text"],
+  input[type="number"],
+  textarea {
     width: 100%;
     box-sizing: border-box;
     padding: 9px 10px;
@@ -1623,6 +1921,52 @@ const EDITOR_STYLES = `
     background: var(--card-background-color, rgba(255, 255, 255, 0.05));
     color: var(--primary-text-color, #ffffff);
     font-size: 14px;
+    font-family: inherit;
+  }
+
+  textarea {
+    min-height: 76px;
+    resize: vertical;
+    line-height: 1.4;
+  }
+
+  .section-divider {
+    border: none;
+    border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.12));
+    margin: 4px 0;
+  }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--secondary-text-color, #9ca3af);
+  }
+
+  .mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .mode-tab {
+    appearance: none;
+    border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.16));
+    background: var(--card-background-color, rgba(255, 255, 255, 0.04));
+    color: var(--secondary-text-color, #b4b6c2);
+    padding: 9px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 140ms ease;
+  }
+
+  .mode-tab.active {
+    border-color: var(--primary-color, #e5b869);
+    background: rgba(229, 184, 105, 0.16);
+    color: var(--primary-text-color, #ffffff);
   }
 
   .toggles {
@@ -1660,10 +2004,15 @@ class CinemaPosterCardEditor extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = { ...DEFAULT_CONFIG };
     this._hass = null;
+    this._sourceMode = null; // "player" | "sensor"
   }
 
   setConfig(config) {
     this._config = { ...DEFAULT_CONFIG, ...config };
+    const ent = String(this._config.entity || "");
+    if (!this._sourceMode) {
+      this._sourceMode = ent.startsWith("sensor.") ? "sensor" : "player";
+    }
     this._render();
   }
 
@@ -1675,6 +2024,19 @@ class CinemaPosterCardEditor extends HTMLElement {
     }
   }
 
+  _getCandidatePlayers() {
+    if (!this._hass || !this._hass.states) return [];
+    return Object.keys(this._hass.states)
+      .filter((id) => id.startsWith("media_player."))
+      .sort()
+      .map((id) => ({
+        id,
+        label: this._hass.states[id]?.attributes?.friendly_name
+          ? `${this._hass.states[id].attributes.friendly_name} (${id})`
+          : id,
+      }));
+  }
+
   _getCandidateSensors() {
     if (!this._hass || !this._hass.states) return [];
     return Object.keys(this._hass.states)
@@ -1683,7 +2045,13 @@ class CinemaPosterCardEditor extends HTMLElement {
         const attrs = this._hass.states[id]?.attributes || {};
         return "marquee_text" in attrs || id.includes("cinema_poster");
       })
-      .sort();
+      .sort()
+      .map((id) => ({
+        id,
+        label: this._hass.states[id]?.attributes?.friendly_name
+          ? `${this._hass.states[id].attributes.friendly_name} (${id})`
+          : id,
+      }));
   }
 
   _emitChange(key, value) {
@@ -1698,34 +2066,100 @@ class CinemaPosterCardEditor extends HTMLElement {
     );
   }
 
+  _switchSourceMode(mode) {
+    this._sourceMode = mode;
+    const candidates =
+      mode === "sensor" ? this._getCandidateSensors() : this._getCandidatePlayers();
+    const currentEntity = String(this._config.entity || "");
+    const expectedPrefix = mode === "sensor" ? "sensor." : "media_player.";
+    if (!currentEntity.startsWith(expectedPrefix) && candidates.length > 0) {
+      this._emitChange("entity", candidates[0].id);
+    }
+    this._render();
+  }
+
   _render() {
-    const sensors = this._getCandidateSensors();
-    const currentEntity = this._config.entity || "";
-    const entityOptions = Array.from(new Set([...sensors, currentEntity].filter(Boolean)));
+    const currentEntity = String(this._config.entity || "");
+    const mode =
+      this._sourceMode || (currentEntity.startsWith("sensor.") ? "sensor" : "player");
+    const isPlayerMode = mode === "player";
+
+    const candidates = isPlayerMode
+      ? this._getCandidatePlayers()
+      : this._getCandidateSensors();
+    const hasCurrent = candidates.some((c) => c.id === currentEntity);
+    const entityOptions =
+      currentEntity && !hasCurrent && currentEntity.startsWith(isPlayerMode ? "media_player." : "sensor.")
+        ? [{ id: currentEntity, label: currentEntity }, ...candidates]
+        : candidates;
+
+    const fallbackText = Array.isArray(this._config.fallback_posters)
+      ? this._config.fallback_posters
+          .map((item) =>
+            typeof item === "string"
+              ? item
+              : [item.title, item.subtitle, item.image_url, item.tagline]
+                  .filter(Boolean)
+                  .join(" | ")
+          )
+          .join("\n")
+      : String(this._config.fallback_posters || "");
 
     this.shadowRoot.innerHTML = `
       <style>${EDITOR_STYLES}</style>
       <div class="editor-grid">
         <div class="field">
-          <label for="entity">Cinema Poster Sensor Entity</label>
+          <label>Poster Source</label>
+          <div class="mode-tabs">
+            <button type="button" class="mode-tab${isPlayerMode ? " active" : ""}" id="modePlayer">
+              Single Media Player
+            </button>
+            <button type="button" class="mode-tab${!isPlayerMode ? " active" : ""}" id="modeSensor">
+              Multi-Player Sensor
+            </button>
+          </div>
+          <p class="hint">
+            ${
+              isPlayerMode
+                ? "Bind this card directly to one media player — great for dedicated room displays across your home."
+                : "Use a Cinema Poster sensor from Settings → Devices & Services to combine multiple players in priority order."
+            }
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="entity">${
+            isPlayerMode ? "Media Player Entity" : "Cinema Poster Sensor Entity"
+          }</label>
           ${
             entityOptions.length > 0
               ? `<select id="entity">
+                  ${
+                    !entityOptions.some((o) => o.id === currentEntity)
+                      ? `<option value="" selected disabled>Select an entity…</option>`
+                      : ""
+                  }
                   ${entityOptions
                     .map(
-                      (id) =>
-                        `<option value="${escapeHtml(id)}"${
-                          id === currentEntity ? " selected" : ""
-                        }>${escapeHtml(id)}</option>`
+                      (opt) =>
+                        `<option value="${escapeHtml(opt.id)}"${
+                          opt.id === currentEntity ? " selected" : ""
+                        }>${escapeHtml(opt.label)}</option>`
                     )
                     .join("")}
                 </select>`
               : `<input id="entity" type="text" value="${escapeHtml(
                   currentEntity
-                )}" placeholder="sensor.cinema_poster_now_playing" />`
+                )}" placeholder="${
+                  isPlayerMode
+                    ? "media_player.living_room_apple_tv"
+                    : "sensor.cinema_poster_now_playing"
+                }" />`
           }
-          <p class="hint">Created automatically by Settings → Devices &amp; Services → Cinema Poster.</p>
         </div>
+
+        <hr class="section-divider" />
+        <div class="section-label">Lightbox Appearance</div>
 
         <div class="row">
           <div class="field">
@@ -1793,23 +2227,85 @@ class CinemaPosterCardEditor extends HTMLElement {
             <input type="checkbox" id="show_badges"${this._config.show_badges ? " checked" : ""} />
             Show Cinema Badges
           </label>
-          <label class="toggle">
-            <input type="checkbox" id="show_player_switcher"${this._config.show_player_switcher ? " checked" : ""} />
-            Multi-Player Switcher
-          </label>
+          ${
+            isPlayerMode
+              ? `<label class="toggle">
+                  <input type="checkbox" id="include_paused"${
+                    this._config.include_paused !== false ? " checked" : ""
+                  } />
+                  Keep Paused Poster
+                </label>`
+              : `<label class="toggle">
+                  <input type="checkbox" id="show_player_switcher"${
+                    this._config.show_player_switcher ? " checked" : ""
+                  } />
+                  Multi-Player Switcher
+                </label>`
+          }
           <label class="toggle">
             <input type="checkbox" id="clock_24h"${this._config.clock_24h ? " checked" : ""} />
             24-Hour Clock
           </label>
         </div>
+
+        ${
+          isPlayerMode
+            ? `
+              <hr class="section-divider" />
+              <div class="section-label">Marquee &amp; Standby Posters (Optional)</div>
+              <div class="row">
+                <div class="field">
+                  <label for="marquee_playing">Playing Marquee</label>
+                  <input id="marquee_playing" type="text" value="${escapeHtml(
+                    this._config.marquee_playing || ""
+                  )}" placeholder="NOW SHOWING" />
+                </div>
+                <div class="field">
+                  <label for="marquee_idle">Standby Marquee</label>
+                  <input id="marquee_idle" type="text" value="${escapeHtml(
+                    this._config.marquee_idle || ""
+                  )}" placeholder="COMING SOON" />
+                </div>
+              </div>
+              <div class="row">
+                <div class="field">
+                  <label for="marquee_paused">Paused Marquee</label>
+                  <input id="marquee_paused" type="text" value="${escapeHtml(
+                    this._config.marquee_paused || ""
+                  )}" placeholder="INTERMISSION" />
+                </div>
+                <div class="field">
+                  <label for="fallback_interval">Standby Rotation (sec)</label>
+                  <input id="fallback_interval" type="number" min="5" max="3600" step="5" value="${escapeHtml(
+                    this._config.fallback_interval ?? 30
+                  )}" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="fallback_posters">Coming Soon / Fallback Posters (one per line)</label>
+                <textarea id="fallback_posters" placeholder="/local/posters/dune.jpg&#10;Interstellar | Coming Friday | /local/posters/interstellar.jpg">${escapeHtml(
+                  fallbackText
+                )}</textarea>
+                <p class="hint">Leave blank to rotate the built-in Art Deco cinema marquee slides.</p>
+              </div>
+            `
+            : ""
+        }
       </div>
     `;
 
-    const bindValue = (id) => {
+    this.shadowRoot.getElementById("modePlayer")?.addEventListener("click", () => {
+      this._switchSourceMode("player");
+    });
+    this.shadowRoot.getElementById("modeSensor")?.addEventListener("click", () => {
+      this._switchSourceMode("sensor");
+    });
+
+    const bindValue = (id, transform = (v) => v) => {
       const el = this.shadowRoot.getElementById(id);
       if (!el) return;
       el.addEventListener("change", (ev) => {
-        this._emitChange(id, ev.target.value);
+        this._emitChange(id, transform(ev.target.value));
       });
     };
 
@@ -1821,15 +2317,28 @@ class CinemaPosterCardEditor extends HTMLElement {
       });
     };
 
-    ["entity", "theme", "poster_fit", "show_clock", "glow_intensity", "tap_action"].forEach(
-      bindValue
-    );
+    [
+      "entity",
+      "theme",
+      "poster_fit",
+      "show_clock",
+      "glow_intensity",
+      "tap_action",
+      "marquee_playing",
+      "marquee_paused",
+      "marquee_idle",
+      "fallback_posters",
+    ].forEach((id) => bindValue(id));
+
+    bindValue("fallback_interval", (v) => Math.max(5, Number(v) || 30));
+
     [
       "panel_mode",
       "show_marquee",
       "show_progress",
       "show_badges",
       "show_player_switcher",
+      "include_paused",
       "clock_24h",
     ].forEach(bindChecked);
   }
