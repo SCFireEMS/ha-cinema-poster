@@ -277,11 +277,10 @@
       </div>
       <div class="control-row">
         <label class="field">
-          Clock
-          <select id="optClock">
-            <option value="standby" selected>Standby Only</option>
-            <option value="always">Always</option>
-            <option value="never">Hidden</option>
+          TMDB Posters
+          <select id="optTmdb">
+            <option value="prefer" selected>Prefer TMDB (Simulated)</option>
+            <option value="never">Off (Player Art Only)</option>
           </select>
         </label>
         <label class="field">
@@ -292,6 +291,17 @@
             <option value="none">None (Kiosk)</option>
           </select>
         </label>
+      </div>
+      <div class="control-row">
+        <label class="field">
+          Clock
+          <select id="optClock">
+            <option value="standby" selected>Standby Only</option>
+            <option value="always">Always</option>
+            <option value="never">Hidden</option>
+          </select>
+        </label>
+        <div class="field"></div>
       </div>
     </div>
 
@@ -374,6 +384,29 @@
       </svg>
     `);
 
+    const POSTER_MIDNIGHT_TMDB = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
+        <defs>
+          <radialGradient id="mf" cx="50%" cy="28%" r="72%">
+            <stop offset="0%" stop-color="#215669"/>
+            <stop offset="50%" stop-color="#0d222e"/>
+            <stop offset="100%" stop-color="#05080c"/>
+          </radialGradient>
+        </defs>
+        <rect width="800" height="1200" fill="url(#mf)"/>
+        <circle cx="400" cy="360" r="190" fill="#f3c677" opacity="0.16"/>
+        <circle cx="400" cy="360" r="112" fill="#f7dca4" opacity="0.82"/>
+        <g stroke="#64d2ff" stroke-width="2.2" opacity="0.45" fill="none">
+          <path d="M60 640 Q240 560 400 620 T740 590"/>
+          <path d="M60 675 Q240 595 400 655 T740 625"/>
+          <path d="M60 710 Q240 630 400 690 T740 660"/>
+        </g>
+        <text x="400" y="132" text-anchor="middle" fill="#89d6e8" font-family="sans-serif" font-size="20" letter-spacing="10">TMDB THEATRICAL POSTER</text>
+        <text x="400" y="810" text-anchor="middle" fill="#ffffff" font-family="Georgia, serif" font-size="72" font-weight="700" letter-spacing="10">MIDNIGHT</text>
+        <text x="400" y="875" text-anchor="middle" fill="#f2ca7d" font-family="Georgia, serif" font-size="40" letter-spacing="14">FREQUENCY</text>
+      </svg>
+    `);
+
     const POSTER_NOIR = svgDataUri(`
       <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
         <defs>
@@ -393,6 +426,39 @@
         <text x="400" y="878" text-anchor="middle" fill="#e5b869" font-family="Georgia, serif" font-size="44" letter-spacing="14">SHADOW</text>
       </svg>
     `);
+
+    const SIMULATED_TMDB = {
+      "solaris horizon": {
+        tmdb_id: 90001,
+        media_type: "movie",
+        title: "Solaris Horizon",
+        poster_url: POSTER_SOLARIS,
+        tagline: "Beyond the edge of light, silence speaks.",
+        release_year: "2026",
+        rating: 8.6,
+        runtime: "2h 14m",
+      },
+      "midnight frequency": {
+        tmdb_id: 90002,
+        media_type: "tv",
+        title: "Midnight Frequency",
+        poster_url: POSTER_MIDNIGHT_TMDB,
+        tagline: "Some transmissions were never meant to be answered.",
+        release_year: "2025",
+        rating: 8.4,
+        runtime: "57m",
+      },
+      "velvet shadow": {
+        tmdb_id: 90003,
+        media_type: "movie",
+        title: "Velvet Shadow",
+        poster_url: POSTER_NOIR,
+        tagline: "Every secret casts a shadow.",
+        release_year: "2024",
+        rating: 7.9,
+        runtime: "1h 53m",
+      },
+    };
 
     const POSTER_COMING_SOON = svgDataUri(`
       <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
@@ -617,6 +683,27 @@
     function pushHassUpdate() {
       card.hass = {
         states: buildHassStates(),
+        async callWS(msg) {
+          const tmdbEnabled = document.getElementById("optTmdb").value !== "never";
+          if (msg.type === "cinema_poster/lookup") {
+            if (!tmdbEnabled) {
+              return { enabled: false, poster_mode: "disabled", result: null };
+            }
+            const key = String(msg.series_title || msg.title || "").trim().toLowerCase();
+            return {
+              enabled: true,
+              poster_mode: "prefer_tmdb",
+              result: SIMULATED_TMDB[key] || null,
+            };
+          }
+          if (msg.type === "cinema_poster/upcoming") {
+            return {
+              enabled: tmdbEnabled,
+              posters: tmdbEnabled ? fallbacks : [],
+            };
+          }
+          return null;
+        },
         callService(domain, service, data) {
           if (domain === "cinema_poster" && service === "select_player") {
             pinnedPlayerId = data.entity_id;
@@ -654,9 +741,11 @@
         glow_intensity: document.getElementById("optGlow").value,
         show_clock: document.getElementById("optClock").value,
         tap_action: document.getElementById("optTap").value,
+        tmdb_mode: document.getElementById("optTmdb").value,
         show_marquee: true,
         show_progress: true,
         show_badges: true,
+        show_tagline: true,
         show_player_switcher: true,
         fallback_posters: fallbacks,
         fallback_interval: 30,
@@ -717,8 +806,14 @@
       showToast(`Home Assistant more-info: ${ev.detail.entityId}`);
     });
 
-    ["optSourceEntity", "optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap"].forEach((id) => {
-      document.getElementById(id).addEventListener("change", applyCardConfig);
+    ["optSourceEntity", "optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap", "optTmdb"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", () => {
+        if (id === "optTmdb" && card._tmdbCache) {
+          card._tmdbCache.clear();
+        }
+        applyCardConfig();
+        pushHassUpdate();
+      });
     });
 
     renderControls();

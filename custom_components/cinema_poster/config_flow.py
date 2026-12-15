@@ -10,6 +10,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CONF_FALLBACK_INTERVAL,
@@ -21,6 +22,10 @@ from .const import (
     CONF_MARQUEE_PLAYING,
     CONF_MEDIA_PLAYERS,
     CONF_NAME,
+    CONF_TMDB_API_KEY,
+    CONF_TMDB_COMING_SOON,
+    CONF_TMDB_LANGUAGE,
+    CONF_TMDB_POSTER_MODE,
     DEFAULT_FALLBACK_INTERVAL,
     DEFAULT_FALLBACK_POSTERS,
     DEFAULT_IDLE_TIMEOUT,
@@ -29,8 +34,16 @@ from .const import (
     DEFAULT_MARQUEE_PAUSED,
     DEFAULT_MARQUEE_PLAYING,
     DEFAULT_NAME,
+    DEFAULT_TMDB_API_KEY,
+    DEFAULT_TMDB_COMING_SOON,
+    DEFAULT_TMDB_LANGUAGE,
+    DEFAULT_TMDB_POSTER_MODE,
     DOMAIN,
+    TMDB_MODE_DISABLED,
+    TMDB_MODE_FALLBACK,
+    TMDB_MODE_PREFER,
 )
+from .tmdb import TMDBClient
 
 
 def _build_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Schema:
@@ -119,6 +132,56 @@ def _build_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sc
 
     fields[
         vol.Optional(
+            CONF_TMDB_API_KEY,
+            default=defaults.get(CONF_TMDB_API_KEY, DEFAULT_TMDB_API_KEY),
+        )
+    ] = selector.TextSelector(
+        selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+    )
+
+    fields[
+        vol.Optional(
+            CONF_TMDB_POSTER_MODE,
+            default=defaults.get(CONF_TMDB_POSTER_MODE, DEFAULT_TMDB_POSTER_MODE),
+        )
+    ] = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(
+                    value=TMDB_MODE_PREFER,
+                    label="Prefer TMDB Theatrical Posters (fallback to player artwork)",
+                ),
+                selector.SelectOptionDict(
+                    value=TMDB_MODE_FALLBACK,
+                    label="Use Player Artwork First (TMDB fallback only)",
+                ),
+                selector.SelectOptionDict(
+                    value=TMDB_MODE_DISABLED,
+                    label="Disabled (Player artwork only)",
+                ),
+            ],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+    fields[
+        vol.Optional(
+            CONF_TMDB_COMING_SOON,
+            default=defaults.get(CONF_TMDB_COMING_SOON, DEFAULT_TMDB_COMING_SOON),
+        )
+    ] = selector.BooleanSelector()
+
+    fields[
+        vol.Optional(
+            CONF_TMDB_LANGUAGE,
+            default=defaults.get(CONF_TMDB_LANGUAGE, DEFAULT_TMDB_LANGUAGE),
+        )
+    ] = selector.TextSelector(
+        selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT)
+    )
+
+    fields[
+        vol.Optional(
             CONF_FALLBACK_POSTERS,
             default=defaults.get(CONF_FALLBACK_POSTERS, DEFAULT_FALLBACK_POSTERS),
         )
@@ -144,12 +207,27 @@ class CinemaPosterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            title = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip()
-            user_input[CONF_NAME] = title
-            user_input[CONF_MEDIA_PLAYERS] = list(
-                user_input.get(CONF_MEDIA_PLAYERS, [])
-            )
-            return self.async_create_entry(title=title, data=user_input)
+            api_key = str(user_input.get(CONF_TMDB_API_KEY, "")).strip()
+            language = str(
+                user_input.get(CONF_TMDB_LANGUAGE, DEFAULT_TMDB_LANGUAGE)
+            ).strip()
+            user_input[CONF_TMDB_API_KEY] = api_key
+            user_input[CONF_TMDB_LANGUAGE] = language or DEFAULT_TMDB_LANGUAGE
+
+            if api_key:
+                client = TMDBClient(
+                    async_get_clientsession(self.hass), api_key, language
+                )
+                if not await client.async_validate_key():
+                    errors[CONF_TMDB_API_KEY] = "invalid_tmdb_key"
+
+            if not errors:
+                title = (user_input.get(CONF_NAME) or DEFAULT_NAME).strip()
+                user_input[CONF_NAME] = title
+                user_input[CONF_MEDIA_PLAYERS] = list(
+                    user_input.get(CONF_MEDIA_PLAYERS, [])
+                )
+                return self.async_create_entry(title=title, data=user_input)
 
         return self.async_show_form(
             step_id="user",
@@ -177,10 +255,25 @@ class CinemaPosterOptionsFlow(config_entries.OptionsFlow):
         current = {**self.config_entry.data, **self.config_entry.options}
 
         if user_input is not None:
-            user_input[CONF_MEDIA_PLAYERS] = list(
-                user_input.get(CONF_MEDIA_PLAYERS, [])
-            )
-            return self.async_create_entry(title="", data=user_input)
+            api_key = str(user_input.get(CONF_TMDB_API_KEY, "")).strip()
+            language = str(
+                user_input.get(CONF_TMDB_LANGUAGE, DEFAULT_TMDB_LANGUAGE)
+            ).strip()
+            user_input[CONF_TMDB_API_KEY] = api_key
+            user_input[CONF_TMDB_LANGUAGE] = language or DEFAULT_TMDB_LANGUAGE
+
+            if api_key:
+                client = TMDBClient(
+                    async_get_clientsession(self.hass), api_key, language
+                )
+                if not await client.async_validate_key():
+                    errors[CONF_TMDB_API_KEY] = "invalid_tmdb_key"
+
+            if not errors:
+                user_input[CONF_MEDIA_PLAYERS] = list(
+                    user_input.get(CONF_MEDIA_PLAYERS, [])
+                )
+                return self.async_create_entry(title="", data=user_input)
 
         return self.async_show_form(
             step_id="init",

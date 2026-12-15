@@ -29,6 +29,8 @@ from .const import (
     CONF_MARQUEE_PLAYING,
     CONF_MEDIA_PLAYERS,
     CONF_NAME,
+    CONF_TMDB_COMING_SOON,
+    CONF_TMDB_POSTER_MODE,
     DEFAULT_FALLBACK_INTERVAL,
     DEFAULT_FALLBACK_POSTERS,
     DEFAULT_IDLE_TIMEOUT,
@@ -37,12 +39,18 @@ from .const import (
     DEFAULT_MARQUEE_PAUSED,
     DEFAULT_MARQUEE_PLAYING,
     DEFAULT_NAME,
+    DEFAULT_TMDB_COMING_SOON,
+    DEFAULT_TMDB_POSTER_MODE,
     MODE_IDLE,
     MODE_PAUSED,
     MODE_PLAYING,
     PAUSED_STATES,
     PLAYING_STATES,
+    TMDB_MODE_DISABLED,
+    TMDB_MODE_FALLBACK,
+    TMDB_MODE_PREFER,
 )
+from .tmdb import TMDBClient, TMDBMetadata
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -264,6 +272,13 @@ class CinemaPosterData:
     subtitle: str = ""
     tagline: str = ""
     poster_url: str | None = None
+    poster_source: str = "media_player"
+    backdrop_url: str | None = None
+    release_year: str | None = None
+    rating: float | None = None
+    runtime: str | None = None
+    genres: list[str] = field(default_factory=list)
+    tmdb_id: int | None = None
     content_type: str | None = None
     series_title: str | None = None
     season: Any = None
@@ -297,6 +312,13 @@ class CinemaPosterData:
             "subtitle": self.subtitle,
             "tagline": self.tagline,
             "poster_url": self.poster_url,
+            "poster_source": self.poster_source,
+            "backdrop_url": self.backdrop_url,
+            "release_year": self.release_year,
+            "rating": self.rating,
+            "runtime": self.runtime,
+            "genres": self.genres,
+            "tmdb_id": self.tmdb_id,
             "content_type": self.content_type,
             "series_title": self.series_title,
             "season": self.season,
@@ -326,10 +348,16 @@ class CinemaPosterData:
 class CinemaPosterCoordinator:
     """Tracks multiple media_player entities and drives the Cinema Poster state."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        tmdb_client: TMDBClient | None = None,
+    ) -> None:
         """Initialize the coordinator."""
         self.hass = hass
         self.entry = entry
+        self.tmdb_client = tmdb_client
         self._listeners: list[Callable[[], None]] = []
         self._unsub_state: CALLBACK_TYPE | None = None
         self._unsub_fallback_timer: CALLBACK_TYPE | None = None
@@ -339,6 +367,9 @@ class CinemaPosterCoordinator:
         self._fallback_index: int = 0
         self._last_active_snapshot: CinemaPosterData | None = None
         self._grace_until: datetime | None = None
+        self._tmdb_results: dict[str, TMDBMetadata | None] = {}
+        self._tmdb_inflight: set[str] = set()
+        self._upcoming_loaded: bool = False
 
         # Merge entry.data and entry.options so OptionsFlow overrides take effect
         cfg = {**entry.data, **entry.options}
@@ -352,10 +383,17 @@ class CinemaPosterCoordinator:
         )
         self.idle_timeout: int = int(cfg.get(CONF_IDLE_TIMEOUT, DEFAULT_IDLE_TIMEOUT))
         self.include_paused: bool = bool(cfg.get(CONF_INCLUDE_PAUSED, DEFAULT_INCLUDE_PAUSED))
+        self.tmdb_poster_mode: str = str(
+            cfg.get(CONF_TMDB_POSTER_MODE, DEFAULT_TMDB_POSTER_MODE)
+        )
+        self.tmdb_coming_soon: bool = bool(
+            cfg.get(CONF_TMDB_COMING_SOON, DEFAULT_TMDB_COMING_SOON)
+        )
 
         parsed_fallbacks = parse_fallback_posters(
             cfg.get(CONF_FALLBACK_POSTERS, DEFAULT_FALLBACK_POSTERS)
         )
+        self._has_custom_fallbacks: bool = bool(parsed_fallbacks)
         self.fallback_posters: list[dict[str, str]] = (
             parsed_fallbacks if parsed_fallbacks else list(BUILTIN_FALLBACK_POSTERS)
         )
@@ -392,12 +430,93 @@ class CinemaPosterCoordinator:
                 self._handle_media_player_event,
             )
 
-        if len(self.fallback_posters) > 1 and self.fallback_interval > 0:
+        if (
+            self.tmdb_client
+            and self.tmdb_client.configured
+            and self.tmdb_coming_soon
+            and not self._has_custom_fallbacks
+        ):
+            self.hass.async_create_task(self._async_refresh_upcoming_posters())
+
+        if self.fallback_interval > 0:
             self._unsub_fallback_timer = async_track_time_interval(
                 self.hass,
                 self._handle_fallback_tick,
                 timedelta(seconds=max(5, self.fallback_interval)),
             )
+
+        self.async_recompute()
+
+    async def _async_refresh_upcoming_posters(self) -> None:
+        """Populate Coming Soon slides from TMDB Upcoming Movies."""
+        if (
+            not self.tmdb_client
+            or not self.tmdb_client.configured
+            or not self.tmdb_coming_soon
+            or self._has_custom_fallbacks
+        ):
+            return
+        slides = await self.tmdb_client.async_get_upcoming_posters(limit=10)
+        if slides:
+            self.fallback_posters = slides
+            self._upcoming_loaded = True
+            if self._fallback_index >= len(self.fallback_posters):
+                self._fallback_index = 0
+            if self.data.mode == MODE_IDLE:
+                self.async_recompute()
+
+    def _tmdb_lookup_key(
+        self, title: str | None, series_title: str | None, content_type: str | None
+    ) -> str:
+        """Build a stable lookup key for active playback metadata."""
+        primary = (series_title or title or "").strip().lower()
+        ct = (content_type or "").strip().lower()
+        return f"{ct}:{primary}"
+
+    def _maybe_schedule_tmdb_lookup(
+        self,
+        lookup_key: str,
+        title: str | None,
+        series_title: str | None,
+        content_type: str | None,
+    ) -> None:
+        """Kick off an async TMDB lookup if enabled and not yet cached."""
+        if (
+            not self.tmdb_client
+            or not self.tmdb_client.configured
+            or self.tmdb_poster_mode == TMDB_MODE_DISABLED
+        ):
+            return
+        if not (series_title or title):
+            return
+        if lookup_key in self._tmdb_results or lookup_key in self._tmdb_inflight:
+            return
+        if not hasattr(self.hass, "async_create_task"):
+            return
+
+        self._tmdb_inflight.add(lookup_key)
+        self.hass.async_create_task(
+            self._async_fetch_tmdb_for_key(lookup_key, title, series_title, content_type)
+        )
+
+    async def _async_fetch_tmdb_for_key(
+        self,
+        lookup_key: str,
+        title: str | None,
+        series_title: str | None,
+        content_type: str | None,
+    ) -> None:
+        """Fetch TMDB metadata asynchronously and recompute sensor state."""
+        try:
+            assert self.tmdb_client is not None
+            result = await self.tmdb_client.async_lookup_media(
+                title,
+                series_title=series_title,
+                content_type=content_type,
+            )
+            self._tmdb_results[lookup_key] = result
+        finally:
+            self._tmdb_inflight.discard(lookup_key)
 
         self.async_recompute()
 
@@ -600,8 +719,62 @@ class CinemaPosterCoordinator:
             title = str(app_name or friendly_name)
             subtitle = str(friendly_name) if app_name else ""
 
-        poster_url = attrs.get("entity_picture") or attrs.get("entity_picture_local")
+        player_poster_url = attrs.get("entity_picture") or attrs.get("entity_picture_local")
+        poster_url: str | None = str(player_poster_url) if player_poster_url else None
+        poster_source = "media_player"
+        tagline = ""
+        backdrop_url: str | None = None
+        release_year: str | None = None
+        rating: float | None = None
+        runtime: str | None = None
+        genres: list[str] = []
+        tmdb_id: int | None = None
+
         badges = _extract_badges(attrs, str(content_type) if content_type else None)
+
+        # Enrich with TMDB theatrical poster & metadata when configured
+        if (
+            self.tmdb_client
+            and self.tmdb_client.configured
+            and self.tmdb_poster_mode != TMDB_MODE_DISABLED
+        ):
+            lookup_key = self._tmdb_lookup_key(
+                str(media_title) if media_title else None,
+                str(series_title) if series_title else None,
+                str(content_type) if content_type else None,
+            )
+            if lookup_key in self._tmdb_results:
+                meta = self._tmdb_results[lookup_key]
+                if meta is not None:
+                    use_tmdb_poster = bool(meta.poster_url) and (
+                        self.tmdb_poster_mode == TMDB_MODE_PREFER
+                        or (self.tmdb_poster_mode == TMDB_MODE_FALLBACK and not poster_url)
+                    )
+                    if use_tmdb_poster:
+                        poster_url = meta.poster_url
+                        poster_source = "tmdb"
+                    tagline = meta.tagline
+                    backdrop_url = meta.backdrop_url
+                    release_year = meta.release_year
+                    rating = meta.rating
+                    runtime = meta.runtime
+                    genres = list(meta.genres or [])
+                    tmdb_id = meta.tmdb_id
+
+                    for extra_badge in (
+                        release_year,
+                        f"★ {rating:.1f}" if rating else None,
+                        runtime,
+                    ):
+                        if extra_badge and extra_badge not in badges:
+                            badges.append(extra_badge)
+            else:
+                self._maybe_schedule_tmdb_lookup(
+                    lookup_key,
+                    str(media_title) if media_title else None,
+                    str(series_title) if series_title else None,
+                    str(content_type) if content_type else None,
+                )
 
         duration = attrs.get("media_duration")
         position = attrs.get("media_position")
@@ -619,8 +792,15 @@ class CinemaPosterCoordinator:
             marquee_text=marquee,
             title=title,
             subtitle=subtitle,
-            tagline="",
-            poster_url=str(poster_url) if poster_url else None,
+            tagline=tagline,
+            poster_url=poster_url,
+            poster_source=poster_source,
+            backdrop_url=backdrop_url,
+            release_year=release_year,
+            rating=rating,
+            runtime=runtime,
+            genres=genres,
+            tmdb_id=tmdb_id,
             content_type=str(content_type) if content_type else None,
             series_title=str(series_title) if series_title else None,
             season=season,
@@ -637,7 +817,7 @@ class CinemaPosterCoordinator:
             position_updated_at=_serialize_timestamp(
                 attrs.get("media_position_updated_at")
             ),
-            badges=badges,
+            badges=badges[:7],
             active_players=active_summaries,
             pinned_player=self._pinned_player,
             fallback_index=self._fallback_index,

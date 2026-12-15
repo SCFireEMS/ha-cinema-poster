@@ -6,7 +6,7 @@
  * custom integration sensor or directly with media_player entities.
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 
 const DEFAULT_CONFIG = {
   entity: "",
@@ -18,6 +18,7 @@ const DEFAULT_CONFIG = {
   show_marquee: true,
   show_progress: true,
   show_badges: true,
+  show_tagline: true,
   show_clock: "standby", // standby | always | never
   clock_24h: false,
   show_player_switcher: true,
@@ -25,6 +26,7 @@ const DEFAULT_CONFIG = {
   tap_action: "more-info", // more-info | controls | none
   glow_intensity: "medium", // none | subtle | medium | strong
   include_paused: true,
+  tmdb_mode: "auto", // auto | prefer | fallback | never
   marquee_playing: "",
   marquee_paused: "",
   marquee_idle: "",
@@ -593,6 +595,11 @@ const CARD_STYLES = `
     opacity: 1;
   }
 
+  .poster-img:not([src]),
+  .poster-backdrop:not([src]) {
+    display: none;
+  }
+
   /* Primary artwork image */
   .poster-img {
     position: relative;
@@ -856,6 +863,19 @@ const CARD_STYLES = `
     text-overflow: ellipsis;
   }
 
+  .movie-tagline {
+    margin: 2px 0 0;
+    font-family: "Georgia", "Times New Roman", serif;
+    font-style: italic;
+    font-size: clamp(11px, 1.35vmin, 15px);
+    letter-spacing: 0.03em;
+    color: var(--cp-accent-bright);
+    opacity: 0.86;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   /* Cinema Spec Badges */
   .badges-row {
     display: flex;
@@ -1054,7 +1074,12 @@ class CinemaPosterCard extends HTMLElement {
     this._localFallbackTimer = null;
     this._localFallbackIndex = 0;
     this._localPinnedPlayer = null;
+    this._hasCustomFallbacks = false;
     this._parsedFallbacks = BUILTIN_FALLBACK_POSTERS;
+    this._tmdbCache = new Map();
+    this._tmdbInFlight = new Set();
+    this._tmdbUpcoming = null;
+    this._tmdbUpcomingFetched = false;
     this._controlsVisible = false;
     this._controlsHideTimer = null;
   }
@@ -1117,7 +1142,17 @@ class CinemaPosterCard extends HTMLElement {
       ...config,
     };
 
-    this._parsedFallbacks = parseFallbackPosters(this._config.fallback_posters);
+    const rawFallbacks = this._config.fallback_posters;
+    this._hasCustomFallbacks = Boolean(
+      Array.isArray(rawFallbacks)
+        ? rawFallbacks.length > 0
+        : String(rawFallbacks || "").trim().length > 0
+    );
+    this._parsedFallbacks = this._hasCustomFallbacks
+      ? parseFallbackPosters(rawFallbacks)
+      : this._tmdbUpcoming && this._tmdbUpcoming.length > 0
+        ? this._tmdbUpcoming
+        : BUILTIN_FALLBACK_POSTERS;
     if (this._localFallbackIndex >= this._parsedFallbacks.length) {
       this._localFallbackIndex = 0;
     }
@@ -1266,6 +1301,7 @@ class CinemaPosterCard extends HTMLElement {
               <div class="meta-block" id="metaBlock">
                 <h1 class="movie-title" id="movieTitle"></h1>
                 <p class="movie-subtitle" id="movieSubtitle"></p>
+                <p class="movie-tagline" id="movieTagline"></p>
               </div>
               <div class="badges-row hidden" id="badgesRow"></div>
               <div class="progress-section hidden" id="progressSection">
@@ -1311,6 +1347,7 @@ class CinemaPosterCard extends HTMLElement {
       metaBlock: this.shadowRoot.getElementById("metaBlock"),
       movieTitle: this.shadowRoot.getElementById("movieTitle"),
       movieSubtitle: this.shadowRoot.getElementById("movieSubtitle"),
+      movieTagline: this.shadowRoot.getElementById("movieTagline"),
       badgesRow: this.shadowRoot.getElementById("badgesRow"),
       progressSection: this.shadowRoot.getElementById("progressSection"),
       progressFill: this.shadowRoot.getElementById("progressFill"),
@@ -1354,6 +1391,67 @@ class CinemaPosterCard extends HTMLElement {
     });
 
     this._rendered = true;
+  }
+
+  _requestTmdbLookup(cacheKey, payload) {
+    if (
+      !this._hass ||
+      typeof this._hass.callWS !== "function" ||
+      this._config.tmdb_mode === "never"
+    ) {
+      return;
+    }
+    if (this._tmdbCache.has(cacheKey) || this._tmdbInFlight.has(cacheKey)) {
+      return;
+    }
+    this._tmdbInFlight.add(cacheKey);
+    this._hass
+      .callWS({
+        type: "cinema_poster/lookup",
+        ...payload,
+      })
+      .then((resp) => {
+        this._tmdbCache.set(cacheKey, resp || { enabled: false, result: null });
+        this._updateView();
+      })
+      .catch(() => {
+        this._tmdbCache.set(cacheKey, { enabled: false, result: null });
+      })
+      .finally(() => {
+        this._tmdbInFlight.delete(cacheKey);
+      });
+  }
+
+  _requestTmdbUpcomingIfNeeded() {
+    if (
+      this._hasCustomFallbacks ||
+      this._tmdbUpcomingFetched ||
+      this._config.tmdb_mode === "never" ||
+      !this._hass ||
+      typeof this._hass.callWS !== "function"
+    ) {
+      return;
+    }
+    this._tmdbUpcomingFetched = true;
+    this._hass
+      .callWS({
+        type: "cinema_poster/upcoming",
+        limit: 10,
+      })
+      .then((resp) => {
+        if (resp && resp.enabled && Array.isArray(resp.posters) && resp.posters.length > 0) {
+          this._tmdbUpcoming = resp.posters;
+          if (!this._hasCustomFallbacks) {
+            this._parsedFallbacks = resp.posters;
+            this._localFallbackIndex = 0;
+            this._startFallbackTimer();
+            this._updateView();
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore if backend integration or TMDB isn't enabled
+      });
   }
 
   _extractSnapshot() {
@@ -1434,6 +1532,7 @@ class CinemaPosterCard extends HTMLElement {
     }
 
     if (!chosen) {
+      this._requestTmdbUpcomingIfNeeded();
       const fallbacks = this._parsedFallbacks || BUILTIN_FALLBACK_POSTERS;
       const count = fallbacks.length;
       const idx = count > 0 ? this._localFallbackIndex % count : 0;
@@ -1499,6 +1598,55 @@ class CinemaPosterCard extends HTMLElement {
     }
 
     const badges = extractBadgesFromPlayer(attrs);
+    let posterUrl = attrs.entity_picture || attrs.entity_picture_local || null;
+    let tagline = "";
+
+    // Optional server-side TMDB theatrical poster enrichment via HA WebSocket API
+    const cardTmdbMode = this._config.tmdb_mode || "auto";
+    if (cardTmdbMode !== "never" && (series || mediaTitle)) {
+      const ct = attrs.media_content_type ? String(attrs.media_content_type) : "";
+      const cacheKey = `${ct.toLowerCase()}:${String(series || mediaTitle).trim().toLowerCase()}`;
+      if (this._tmdbCache.has(cacheKey)) {
+        const tmdbResp = this._tmdbCache.get(cacheKey);
+        const meta = tmdbResp?.result;
+        if (tmdbResp?.enabled && meta) {
+          const effectiveMode =
+            cardTmdbMode === "auto"
+              ? tmdbResp.poster_mode || "prefer_tmdb"
+              : cardTmdbMode === "prefer"
+                ? "prefer_tmdb"
+                : "fallback_only";
+
+          const shouldUseTmdbPoster =
+            Boolean(meta.poster_url) &&
+            (effectiveMode === "prefer_tmdb" ||
+              (effectiveMode === "fallback_only" && !posterUrl));
+
+          if (shouldUseTmdbPoster) {
+            posterUrl = meta.poster_url;
+          }
+          if (meta.tagline) {
+            tagline = String(meta.tagline);
+          }
+          const extraBadges = [
+            meta.release_year,
+            meta.rating ? `★ ${Number(meta.rating).toFixed(1)}` : null,
+            meta.runtime,
+          ];
+          for (const b of extraBadges) {
+            if (b && !badges.includes(b)) {
+              badges.push(b);
+            }
+          }
+        }
+      } else {
+        const payload = {};
+        if (mediaTitle) payload.title = String(mediaTitle);
+        if (series) payload.series_title = String(series);
+        if (ct) payload.content_type = ct;
+        this._requestTmdbLookup(cacheKey, payload);
+      }
+    }
 
     return {
       source: "direct",
@@ -1508,15 +1656,15 @@ class CinemaPosterCard extends HTMLElement {
         : this._config.marquee_paused || "INTERMISSION",
       title,
       subtitle,
-      tagline: "",
-      posterUrl: attrs.entity_picture || attrs.entity_picture_local || null,
+      tagline,
+      posterUrl,
       playerEntityId: chosen.entity_id,
       playerName: friendlyName,
       playerState: chosen.state,
       duration: attrs.media_duration ?? null,
       position: attrs.media_position ?? null,
       positionUpdatedAt: attrs.media_position_updated_at ?? null,
-      badges,
+      badges: badges.slice(0, 7),
       activePlayers: activeStates.map((s) => ({
         entity_id: s.entity_id,
         name: s.attributes?.friendly_name || s.entity_id,
@@ -1571,6 +1719,9 @@ class CinemaPosterCard extends HTMLElement {
       this.$.movieTitle.textContent = snap.title || "";
       this.$.movieSubtitle.textContent = snap.subtitle || "";
       this.$.movieSubtitle.style.display = snap.subtitle ? "" : "none";
+      const showTagline = Boolean(this._config.show_tagline !== false && snap.tagline);
+      this.$.movieTagline.textContent = showTagline ? snap.tagline : "";
+      this.$.movieTagline.style.display = showTagline ? "" : "none";
     }
 
     // 4. Badges Row
@@ -2201,13 +2352,31 @@ class CinemaPosterCardEditor extends HTMLElement {
           </div>
         </div>
 
-        <div class="field">
-          <label for="tap_action">Tap Action (When Playing)</label>
-          <select id="tap_action">
-            <option value="more-info"${this._config.tap_action === "more-info" ? " selected" : ""}>Open Media Player Controls (More Info)</option>
-            <option value="controls"${this._config.tap_action === "controls" ? " selected" : ""}>Toggle On-Poster Playback Controls</option>
-            <option value="none"${this._config.tap_action === "none" ? " selected" : ""}>None (Kiosk Mode)</option>
-          </select>
+        <div class="row">
+          <div class="field">
+            <label for="tap_action">Tap Action (When Playing)</label>
+            <select id="tap_action">
+              <option value="more-info"${this._config.tap_action === "more-info" ? " selected" : ""}>Open Media Player Controls (More Info)</option>
+              <option value="controls"${this._config.tap_action === "controls" ? " selected" : ""}>Toggle On-Poster Playback Controls</option>
+              <option value="none"${this._config.tap_action === "none" ? " selected" : ""}>None (Kiosk Mode)</option>
+            </select>
+          </div>
+          ${
+            isPlayerMode
+              ? `<div class="field">
+                  <label for="tmdb_mode">TMDB Theatrical Posters</label>
+                  <select id="tmdb_mode">
+                    <option value="auto"${(this._config.tmdb_mode || "auto") === "auto" ? " selected" : ""}>Auto (Integration Setting)</option>
+                    <option value="prefer"${this._config.tmdb_mode === "prefer" ? " selected" : ""}>Always Prefer TMDB</option>
+                    <option value="fallback"${this._config.tmdb_mode === "fallback" ? " selected" : ""}>TMDB Fallback Only</option>
+                    <option value="never"${this._config.tmdb_mode === "never" ? " selected" : ""}>Off (Player Art Only)</option>
+                  </select>
+                </div>`
+              : `<div class="field">
+                  <label>TMDB Posters</label>
+                  <input type="text" value="Managed by Cinema Poster integration" disabled />
+                </div>`
+          }
         </div>
 
         <div class="toggles">
@@ -2226,6 +2395,10 @@ class CinemaPosterCardEditor extends HTMLElement {
           <label class="toggle">
             <input type="checkbox" id="show_badges"${this._config.show_badges ? " checked" : ""} />
             Show Cinema Badges
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="show_tagline"${this._config.show_tagline !== false ? " checked" : ""} />
+            Show Movie Tagline
           </label>
           ${
             isPlayerMode
@@ -2324,6 +2497,7 @@ class CinemaPosterCardEditor extends HTMLElement {
       "show_clock",
       "glow_intensity",
       "tap_action",
+      "tmdb_mode",
       "marquee_playing",
       "marquee_paused",
       "marquee_idle",
@@ -2337,6 +2511,7 @@ class CinemaPosterCardEditor extends HTMLElement {
       "show_marquee",
       "show_progress",
       "show_badges",
+      "show_tagline",
       "show_player_switcher",
       "include_paused",
       "clock_24h",

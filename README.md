@@ -1,11 +1,12 @@
 # Cinema Poster for Home Assistant
 
-Turn any Home Assistant dashboard, wall-mounted tablet, or theater display into a **Classic Cinema Lightbox** movie poster that automatically updates based on what your media players are currently playing — with **zero external API keys required**.
+Turn any Home Assistant dashboard, wall-mounted tablet, or theater display into a **Classic Cinema Lightbox** movie poster that automatically updates based on what your media players are currently playing — with **built-in `entity_picture` support** plus **optional TMDB theatrical posters, taglines, ratings, and live "Coming Soon" upcoming releases**.
 
 ## Features
 
 - **Native Home Assistant Custom Integration + Bundled Lovelace Card** — Set up via the UI (**Settings → Devices & Services → Add Integration → Cinema Poster**). The Lovelace card (`cinema-poster-card.js`) is automatically served and registered with Home Assistant.
-- **Works Out of the Box (`entity_picture`)** — Uses artwork directly from Plex, Jellyfin, Kodi, Emby, Apple TV, Chromecast, Roku, and any other `media_player` entity.
+- **Works Out of the Box (`entity_picture`) + Optional TMDB Theatrical Posters** — Uses media player artwork out of the box with zero API keys, OR add a free **TMDB API Key / Read Access Token** once in the integration to automatically fetch crisp vertical theatrical movie/TV posters, taglines, release year, runtime, and star ratings across **every** single-player card and multi-player sensor (cached server-side; your API key is never exposed to the browser).
+- **Live TMDB "Coming Soon" Standby Mode** — When nothing is playing, rotate through your custom `/local/posters/...` files, live **TMDB Upcoming theatrical releases**, or built-in Art Deco cinema marquee slides alongside a crisp cinema clock.
 - **Smart Portrait & Landscape Framing** — Portrait movie posters (Plex, Jellyfin, Kodi) fill the lightbox edge-to-edge; landscape/square artwork (Apple TV, Chromecast, YouTube) automatically renders over a blurred ambient cinema backdrop so titles and faces are never awkwardly cropped.
 - **Per-Room Single Media Player OR Multi-Player Priority** — Pick a single `media_player.*` entity directly inside each card so you can run multiple independent Cinema Poster displays across different rooms in your home — OR point a card at a Cinema Poster integration sensor to combine multiple media players in priority order with one-tap room switcher pills.
 - **Classic Cinema Lightbox Styling** — Illuminated marquee header (`NOW SHOWING` / `INTERMISSION` / `COMING SOON`), backlit theater bezel, smooth crossfades, cinema format badges (`FEATURE FILM`, `EPISODE`, `PLEX`, `4K UHD`, `DOLBY ATMOS`, etc.), and a smoothly interpolated live progress bar.
@@ -48,9 +49,9 @@ You can preview and interact with the actual Lovelace card right now in any brow
 ### 1. Add the Integration
 1. Go to **Settings → Devices & Services → Add Integration**.
 2. Search for **Cinema Poster**.
-3. Click **Submit** — this automatically registers the `custom:cinema-poster-card` Lovelace card across Home Assistant.
-   - **Using single media players per card?** You can leave **Media Players** empty and pick each room's `media_player` directly inside the card editor.
-   - **Want one poster to watch multiple players in priority order?** Select your media players here (along with marquee headers, grace period, and fallback posters) to drive `sensor.cinema_poster_now_playing`.
+3. Configure any optional settings and click **Submit**:
+   - **TMDB API Key or Read Access Token (optional):** Get a free key at https://www.themoviedb.org/settings/api (supports both v3 API Keys and v4 Read Access Tokens). Once entered here, **every** single-player card and multi-player sensor automatically gets cached vertical theatrical posters, movie taglines, release year, runtime, ratings, and optional live **TMDB Upcoming** standby posters!
+   - **Media Players (optional):** Leave empty if you plan to pick a single `media_player` directly inside each dashboard card, or select multiple players to drive a combined `sensor.cinema_poster_now_playing` priority sensor.
 
 ### 2. Create a Fullscreen Movie Poster Dashboard
 1. Create a new Dashboard (or View) and set the View Type to **Panel (1 card)**.
@@ -67,9 +68,11 @@ poster_fit: auto        # auto | cover | contain
 show_marquee: true
 show_progress: true
 show_badges: true
+show_tagline: true
 show_clock: standby     # standby | always | never
 clock_24h: false
 include_paused: true
+tmdb_mode: auto         # auto | prefer | fallback | never
 tap_action: more-info   # more-info | controls | none
 glow_intensity: medium  # none | subtle | medium | strong
 fallback_interval: 30

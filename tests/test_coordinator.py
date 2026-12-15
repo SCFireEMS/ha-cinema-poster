@@ -12,11 +12,32 @@ from typing import Any
 
 def _install_ha_stubs_if_needed() -> None:
     """Install lightweight Home Assistant stubs when HA core is not installed."""
+    if "aiohttp" not in sys.modules:
+        aiohttp = types.ModuleType("aiohttp")
+
+        class ClientError(Exception):
+            pass
+
+        class ClientTimeout:
+            def __init__(self, total: float | None = None) -> None:
+                self.total = total
+
+        class ClientSession:
+            pass
+
+        aiohttp.ClientError = ClientError  # type: ignore[attr-defined]
+        aiohttp.ClientTimeout = ClientTimeout  # type: ignore[attr-defined]
+        aiohttp.ClientSession = ClientSession  # type: ignore[attr-defined]
+        sys.modules["aiohttp"] = aiohttp
+
     if "voluptuous" not in sys.modules:
         vol = types.ModuleType("voluptuous")
         vol.Schema = lambda x: x  # type: ignore[attr-defined]
         vol.Required = lambda k, default=None: k  # type: ignore[attr-defined]
         vol.Optional = lambda k, default=None: k  # type: ignore[attr-defined]
+        vol.Coerce = lambda t: t  # type: ignore[attr-defined]
+        vol.All = lambda *args: args  # type: ignore[attr-defined]
+        vol.Range = lambda **kwargs: kwargs  # type: ignore[attr-defined]
         sys.modules["voluptuous"] = vol
 
     if "homeassistant" in sys.modules:
@@ -25,9 +46,11 @@ def _install_ha_stubs_if_needed() -> None:
     ha = types.ModuleType("homeassistant")
     components = types.ModuleType("homeassistant.components")
     components_frontend = types.ModuleType("homeassistant.components.frontend")
+    components_ws = types.ModuleType("homeassistant.components.websocket_api")
     config_entries = types.ModuleType("homeassistant.config_entries")
     core = types.ModuleType("homeassistant.core")
     helpers = types.ModuleType("homeassistant.helpers")
+    helpers_aiohttp = types.ModuleType("homeassistant.helpers.aiohttp_client")
     helpers_cv = types.ModuleType("homeassistant.helpers.config_validation")
     helpers_event = types.ModuleType("homeassistant.helpers.event")
     util = types.ModuleType("homeassistant.util")
@@ -94,6 +117,11 @@ def _install_ha_stubs_if_needed() -> None:
         return None
 
     components_frontend.add_extra_js_url = add_extra_js_url  # type: ignore[attr-defined]
+    components_ws.ActiveConnection = Any  # type: ignore[attr-defined]
+    components_ws.websocket_command = lambda _schema: (lambda f: f)  # type: ignore[attr-defined]
+    components_ws.async_response = lambda f: f  # type: ignore[attr-defined]
+    components_ws.async_register_command = lambda _hass, _cmd: None  # type: ignore[attr-defined]
+    components.websocket_api = components_ws  # type: ignore[attr-defined]
     config_entries.ConfigEntry = ConfigEntry  # type: ignore[attr-defined]
     core.CALLBACK_TYPE = Any  # type: ignore[attr-defined]
     core.Event = Event  # type: ignore[attr-defined]
@@ -101,6 +129,7 @@ def _install_ha_stubs_if_needed() -> None:
     core.ServiceCall = ServiceCall  # type: ignore[attr-defined]
     core.State = State  # type: ignore[attr-defined]
     core.callback = callback  # type: ignore[attr-defined]
+    helpers_aiohttp.async_get_clientsession = lambda _hass: None  # type: ignore[attr-defined]
     helpers_cv.entity_id = str  # type: ignore[attr-defined]
     helpers_cv.string = str  # type: ignore[attr-defined]
     helpers.config_validation = helpers_cv  # type: ignore[attr-defined]
@@ -113,9 +142,11 @@ def _install_ha_stubs_if_needed() -> None:
     sys.modules["homeassistant"] = ha
     sys.modules["homeassistant.components"] = components
     sys.modules["homeassistant.components.frontend"] = components_frontend
+    sys.modules["homeassistant.components.websocket_api"] = components_ws
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules["homeassistant.core"] = core
     sys.modules["homeassistant.helpers"] = helpers
+    sys.modules["homeassistant.helpers.aiohttp_client"] = helpers_aiohttp
     sys.modules["homeassistant.helpers.config_validation"] = helpers_cv
     sys.modules["homeassistant.helpers.event"] = helpers_event
     sys.modules["homeassistant.util"] = util

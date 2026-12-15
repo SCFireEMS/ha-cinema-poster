@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "cinema_poster"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 PLATFORMS = ["sensor"]
 
@@ -22,6 +22,10 @@ CONF_FALLBACK_POSTERS = "fallback_posters"
 CONF_FALLBACK_INTERVAL = "fallback_interval"
 CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_INCLUDE_PAUSED = "include_paused"
+CONF_TMDB_API_KEY = "tmdb_api_key"
+CONF_TMDB_POSTER_MODE = "tmdb_poster_mode"
+CONF_TMDB_COMING_SOON = "tmdb_coming_soon"
+CONF_TMDB_LANGUAGE = "tmdb_language"
 
 # Defaults
 DEFAULT_NAME = "Cinema Poster"
@@ -32,6 +36,20 @@ DEFAULT_FALLBACK_INTERVAL = 30
 DEFAULT_IDLE_TIMEOUT = 15
 DEFAULT_INCLUDE_PAUSED = True
 DEFAULT_FALLBACK_POSTERS = ""
+DEFAULT_TMDB_API_KEY = ""
+DEFAULT_TMDB_POSTER_MODE = "prefer_tmdb"
+DEFAULT_TMDB_COMING_SOON = True
+DEFAULT_TMDB_LANGUAGE = "en-US"
+
+# TMDB poster modes
+TMDB_MODE_PREFER = "prefer_tmdb"
+TMDB_MODE_FALLBACK = "fallback_only"
+TMDB_MODE_DISABLED = "disabled"
+
+TMDB_API_BASE = "https://api.themoviedb.org/3"
+TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
+TMDB_POSTER_SIZE = "w780"
+TMDB_BACKDROP_SIZE = "w1280"
 
 # Playback modes
 MODE_PLAYING = "playing"

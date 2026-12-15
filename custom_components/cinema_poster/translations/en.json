@@ -13,16 +13,23 @@
           "include_paused": "Keep displaying paused players",
           "idle_timeout": "Grace period before standby",
           "fallback_interval": "Standby poster rotation interval",
+          "tmdb_api_key": "TMDB API Key or Read Access Token (optional)",
+          "tmdb_poster_mode": "TMDB Theatrical Poster Behavior",
+          "tmdb_coming_soon": "Show TMDB Upcoming Movies when idle",
+          "tmdb_language": "TMDB Language",
           "fallback_posters": "Coming Soon / Fallback Posters (one per line)"
         },
         "data_description": {
           "media_players": "Optional. Select media players if you want a combined multi-player sensor; leave empty if you plan to pick a single media player directly on each dashboard card.",
-          "fallback_posters": "Enter one per line as '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank to use built-in cinema marquee slides."
+          "tmdb_api_key": "Free from themoviedb.org/settings/api. Supports both v3 API Key and v4 Read Access Token. Powers high-res vertical theatrical posters, taglines, ratings, and Coming Soon movies across all single-player and multi-player cards.",
+          "tmdb_coming_soon": "When enabled and no custom fallback posters are listed below, rotates current upcoming theatrical releases from TMDB while idle.",
+          "fallback_posters": "Enter one per line as '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank to use TMDB Upcoming (if enabled) or built-in cinema marquee slides."
         }
       }
     },
     "error": {
-      "no_media_players": "Select at least one media player entity."
+      "no_media_players": "Select at least one media player entity.",
+      "invalid_tmdb_key": "TMDB rejected this API key/token (or TMDB could not be reached). Double-check your key from themoviedb.org/settings/api."
     }
   },
   "options": {
@@ -38,16 +45,23 @@
           "include_paused": "Keep displaying paused players",
           "idle_timeout": "Grace period before standby",
           "fallback_interval": "Standby poster rotation interval",
+          "tmdb_api_key": "TMDB API Key or Read Access Token (optional)",
+          "tmdb_poster_mode": "TMDB Theatrical Poster Behavior",
+          "tmdb_coming_soon": "Show TMDB Upcoming Movies when idle",
+          "tmdb_language": "TMDB Language",
           "fallback_posters": "Coming Soon / Fallback Posters (one per line)"
         },
         "data_description": {
           "media_players": "The first actively playing player is displayed. Reorder or add/remove players anytime.",
-          "fallback_posters": "One per line: '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank for built-in cinema slides."
+          "tmdb_api_key": "Free from themoviedb.org/settings/api. Supports both v3 API Key and v4 Read Access Token. Leave blank to disable TMDB.",
+          "tmdb_coming_soon": "When enabled and no custom fallback posters are listed below, rotates current upcoming theatrical releases from TMDB while idle.",
+          "fallback_posters": "One per line: '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank for TMDB Upcoming (if enabled) or built-in cinema slides."
         }
       }
     },
     "error": {
-      "no_media_players": "Select at least one media player entity."
+      "no_media_players": "Select at least one media player entity.",
+      "invalid_tmdb_key": "TMDB rejected this API key/token (or TMDB could not be reached). Double-check your key from themoviedb.org/settings/api."
     }
   }
 }

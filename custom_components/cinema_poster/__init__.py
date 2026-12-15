@@ -8,14 +8,19 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     ATTR_ENTRY_ID,
     ATTR_PLAYER_ENTITY_ID,
+    CONF_TMDB_API_KEY,
+    CONF_TMDB_LANGUAGE,
+    DEFAULT_TMDB_LANGUAGE,
     DOMAIN,
     FRONTEND_SCRIPT_NAME,
     FRONTEND_SCRIPT_URL,
@@ -24,9 +29,11 @@ from .const import (
     SERVICE_NEXT_FALLBACK,
     SERVICE_REFRESH,
     SERVICE_SELECT_PLAYER,
+    TMDB_MODE_DISABLED,
     VERSION,
 )
 from .coordinator import CinemaPosterCoordinator
+from .tmdb import TMDBClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +87,122 @@ def _target_coordinators(
         coord = entries.get(entry_id)
         return [coord] if coord else []
     return list(entries.values())
+
+
+def _find_tmdb_coordinator(
+    hass: HomeAssistant, entry_id: str | None = None
+) -> CinemaPosterCoordinator | None:
+    """Find a CinemaPosterCoordinator with a configured TMDB client."""
+    entries: dict[str, CinemaPosterCoordinator] = hass.data.get(DOMAIN, {}).get(
+        "entries", {}
+    )
+    if entry_id:
+        coord = entries.get(entry_id)
+        if coord and coord.tmdb_client and coord.tmdb_client.configured:
+            return coord
+    for coord in entries.values():
+        if coord.tmdb_client and coord.tmdb_client.configured:
+            return coord
+    return None
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "cinema_poster/lookup",
+        vol.Optional("title"): cv.string,
+        vol.Optional("series_title"): cv.string,
+        vol.Optional("content_type"): cv.string,
+        vol.Optional("year"): vol.Coerce(int),
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+@websocket_api.async_response
+async def _ws_lookup_media(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Handle TMDB theatrical poster lookup for single-player Lovelace cards."""
+    coord = _find_tmdb_coordinator(hass, msg.get("entry_id"))
+    if coord is None or coord.tmdb_client is None or not coord.tmdb_client.configured:
+        connection.send_result(
+            msg["id"],
+            {
+                "enabled": False,
+                "poster_mode": TMDB_MODE_DISABLED,
+                "result": None,
+            },
+        )
+        return
+
+    meta = await coord.tmdb_client.async_lookup_media(
+        msg.get("title"),
+        series_title=msg.get("series_title"),
+        content_type=msg.get("content_type"),
+        year=msg.get("year"),
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "enabled": True,
+            "poster_mode": coord.tmdb_poster_mode,
+            "result": meta.as_dict() if meta is not None else None,
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "cinema_poster/upcoming",
+        vol.Optional("limit", default=10): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=20)
+        ),
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+@websocket_api.async_response
+async def _ws_upcoming_posters(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return cached TMDB Upcoming theatrical posters for Coming Soon standby."""
+    coord = _find_tmdb_coordinator(hass, msg.get("entry_id"))
+    if (
+        coord is None
+        or coord.tmdb_client is None
+        or not coord.tmdb_client.configured
+        or not coord.tmdb_coming_soon
+    ):
+        connection.send_result(
+            msg["id"],
+            {
+                "enabled": False,
+                "posters": [],
+            },
+        )
+        return
+
+    posters = await coord.tmdb_client.async_get_upcoming_posters(
+        limit=int(msg.get("limit", 10))
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "enabled": True,
+            "posters": posters,
+        },
+    )
+
+
+def _async_register_websocket_api(hass: HomeAssistant) -> None:
+    """Register Cinema Poster WebSocket commands once per hass instance."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if domain_data.get("_ws_registered"):
+        return
+    websocket_api.async_register_command(hass, _ws_lookup_media)
+    websocket_api.async_register_command(hass, _ws_upcoming_posters)
+    domain_data["_ws_registered"] = True
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
@@ -171,8 +294,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await _async_register_frontend(hass)
     _async_register_services(hass)
+    _async_register_websocket_api(hass)
 
-    coordinator = CinemaPosterCoordinator(hass, entry)
+    cfg = {**entry.data, **entry.options}
+    tmdb_api_key = str(cfg.get(CONF_TMDB_API_KEY, "")).strip()
+    tmdb_language = str(cfg.get(CONF_TMDB_LANGUAGE, DEFAULT_TMDB_LANGUAGE)).strip()
+    tmdb_client = (
+        TMDBClient(async_get_clientsession(hass), tmdb_api_key, tmdb_language)
+        if tmdb_api_key
+        else None
+    )
+
+    coordinator = CinemaPosterCoordinator(hass, entry, tmdb_client=tmdb_client)
     entries[entry.entry_id] = coordinator
 
     await coordinator.async_start()
