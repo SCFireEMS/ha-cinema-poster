@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cinema Poster — Home Assistant Lightbox Simulator</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c0d10;
+      --panel: #14161b;
+      --border: rgba(255, 255, 255, 0.1);
+      --accent: #e5b869;
+      --text: #f3f1ea;
+      --muted: #989aa6;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 22% 18%, #1a1815 0%, #090a0d 68%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+    }
+
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow-y: auto;
+      max-height: 100vh;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .player-card {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .player-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .player-name {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .player-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .btn-group {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    button.active {
+      background: rgba(229, 184, 105, 0.2);
+      border-color: var(--accent);
+      color: #fbe1a8;
+    }
+
+    .control-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    select {
+      width: 100%;
+      padding: 8px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #0d0f13;
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .stage-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      min-height: 100vh;
+    }
+
+    .viewport-frame {
+      width: min(520px, 100%);
+      height: min(820px, calc(100vh - 48px));
+      transition: all 260ms ease;
+      --cp-panel-min-height: 100%;
+    }
+
+    .viewport-frame.widescreen {
+      width: min(1040px, 100%);
+      height: min(620px, calc(100vh - 48px));
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: rgba(20, 22, 27, 0.94);
+      border: 1px solid var(--accent);
+      color: #fbe1a8;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 200ms ease;
+      pointer-events: none;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 900px) {
+      body {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        max-height: none;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .stage-wrap {
+        min-height: 75vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h1>Cinema Poster Simulator</h1>
+      <p class="subtitle">
+        Live preview of <code>cinema-poster-card.js</code> connected to a simulated Home Assistant
+        <code>sensor.cinema_poster_now_playing</code> integration.
+      </p>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Simulated Media Players (Priority Order)</div>
+      <div id="playersList"></div>
+      <button type="button" id="btnAllIdle">Set All Players Idle (Coming Soon)</button>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Lightbox Appearance</div>
+      <div class="control-row">
+        <label class="field">
+          Theme
+          <select id="optTheme">
+            <option value="classic" selected>Classic Gold</option>
+            <option value="crimson">Vintage Crimson</option>
+            <option value="noir">Noir Monochrome</option>
+            <option value="minimal">Minimal Frameless</option>
+          </select>
+        </label>
+        <label class="field">
+          Viewport
+          <select id="optViewport">
+            <option value="portrait" selected>Portrait Wall Tablet</option>
+            <option value="widescreen">Widescreen TV</option>
+          </select>
+        </label>
+      </div>
+      <div class="control-row">
+        <label class="field">
+          Poster Framing
+          <select id="optFit">
+            <option value="auto" selected>Auto (Smart)</option>
+            <option value="cover">Full-Bleed Cover</option>
+            <option value="contain">Contain + Blur</option>
+          </select>
+        </label>
+        <label class="field">
+          Backlight Glow
+          <select id="optGlow">
+            <option value="none">None</option>
+            <option value="subtle">Subtle</option>
+            <option value="medium" selected>Medium</option>
+            <option value="strong">Strong</option>
+          </select>
+        </label>
+      </div>
+      <div class="control-row">
+        <label class="field">
+          Clock
+          <select id="optClock">
+            <option value="standby" selected>Standby Only</option>
+            <option value="always">Always</option>
+            <option value="never">Hidden</option>
+          </select>
+        </label>
+        <label class="field">
+          Tap Action
+          <select id="optTap">
+            <option value="controls" selected>Toggle Controls</option>
+            <option value="more-info">HA More Info</option>
+            <option value="none">None (Kiosk)</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Standby Rotation</div>
+      <button type="button" id="btnNextFallback">Cycle Next "Coming Soon" Poster</button>
+    </div>
+  </aside>
+
+  <main class="stage-wrap">
+    <div class="viewport-frame" id="viewportFrame">
+      <cinema-poster-card id="posterCard"></cinema-poster-card>
+    </div>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="../custom_components/cinema_poster/www/cinema-poster-card.js"></script>
+  <script>
+    // Procedural SVG movie posters so the preview works offline with rich artwork
+    function svgDataUri(svg) {
+      return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg.trim())}`;
+    }
+
+    const POSTER_SOLARIS = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+        <defs>
+          <radialGradient id="sky" cx="50%" cy="32%" r="72%">
+            <stop offset="0%" stop-color="#2c4d78"/>
+            <stop offset="45%" stop-color="#111d34"/>
+            <stop offset="100%" stop-color="#05070c"/>
+          </radialGradient>
+          <radialGradient id="planet" cx="38%" cy="30%" r="65%">
+            <stop offset="0%" stop-color="#f6d188"/>
+            <stop offset="45%" stop-color="#c97b42"/>
+            <stop offset="100%" stop-color="#29161a"/>
+          </radialGradient>
+        </defs>
+        <rect width="800" height="1200" fill="url(#sky)"/>
+        <g fill="#fff8e7" opacity="0.65">
+          <circle cx="120" cy="140" r="2"/><circle cx="670" cy="180" r="1.8"/>
+          <circle cx="230" cy="240" r="1.2"/><circle cx="540" cy="110" r="2.2"/>
+          <circle cx="720" cy="390" r="1.5"/><circle cx="95" cy="480" r="1.7"/>
+          <circle cx="640" cy="540" r="1.2"/><circle cx="180" cy="95" r="1.4"/>
+        </g>
+        <ellipse cx="400" cy="430" rx="340" ry="74" fill="none" stroke="#f0c878" stroke-width="2" opacity="0.45" transform="rotate(-14 400 430)"/>
+        <circle cx="400" cy="430" r="210" fill="url(#planet)"/>
+        <ellipse cx="400" cy="430" rx="310" ry="62" fill="none" stroke="#fae2aa" stroke-width="3.5" opacity="0.72" transform="rotate(-14 400 430)"/>
+        <path d="M0 910 Q400 810 800 910 L800 1200 L0 1200 Z" fill="#07080d"/>
+        <text x="400" y="130" text-anchor="middle" fill="#e8c37c" font-family="Georgia, serif" font-size="22" letter-spacing="10">A FILM BY ELENA VANCE</text>
+        <text x="400" y="790" text-anchor="middle" fill="#faf4e6" font-family="Georgia, serif" font-size="78" font-weight="700" letter-spacing="12">SOLARIS</text>
+        <text x="400" y="852" text-anchor="middle" fill="#e8c37c" font-family="Georgia, serif" font-size="34" letter-spacing="18">HORIZON</text>
+        <text x="400" y="925" text-anchor="middle" fill="#9ca3b5" font-family="sans-serif" font-size="16" letter-spacing="5">BEYOND THE EDGE OF LIGHT</text>
+      </svg>
+    `);
+
+    const ART_MIDNIGHT_LANDSCAPE = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+        <defs>
+          <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#0b1f2a"/>
+            <stop offset="55%" stop-color="#1d3d4a"/>
+            <stop offset="100%" stop-color="#090c10"/>
+          </linearGradient>
+        </defs>
+        <rect width="1280" height="720" fill="url(#night)"/>
+        <circle cx="960" cy="210" r="145" fill="#f3c677" opacity="0.22"/>
+        <circle cx="960" cy="210" r="88" fill="#f7dca4" opacity="0.75"/>
+        <path d="M0 540 L220 420 L420 510 L700 360 L980 480 L1280 390 L1280 720 L0 720 Z" fill="#091117"/>
+        <g stroke="#64d2ff" stroke-width="2" opacity="0.35" fill="none">
+          <path d="M80 610 Q320 540 620 600 T1200 570"/>
+          <path d="M80 635 Q340 565 640 625 T1200 595"/>
+        </g>
+        <text x="90" y="290" fill="#89d6e8" font-family="sans-serif" font-size="24" letter-spacing="10">ORIGINAL SERIES</text>
+        <text x="90" y="370" fill="#ffffff" font-family="Georgia, serif" font-size="72" font-weight="700" letter-spacing="6">MIDNIGHT</text>
+        <text x="90" y="438" fill="#f2ca7d" font-family="Georgia, serif" font-size="46" letter-spacing="12">FREQUENCY</text>
+      </svg>
+    `);
+
+    const POSTER_NOIR = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+        <defs>
+          <radialGradient id="crim" cx="50%" cy="35%" r="70%">
+            <stop offset="0%" stop-color="#7c1824"/>
+            <stop offset="52%" stop-color="#29080d"/>
+            <stop offset="100%" stop-color="#080406"/>
+          </radialGradient>
+        </defs>
+        <rect width="800" height="1200" fill="url(#crim)"/>
+        <rect x="48" y="48" width="704" height="1104" fill="none" stroke="#e5b869" stroke-width="2" opacity="0.5"/>
+        <path d="M400 170 L640 560 L400 710 L160 560 Z" fill="#0d0507" stroke="#e5b869" stroke-width="2" opacity="0.88"/>
+        <circle cx="400" cy="440" r="90" fill="none" stroke="#f5d99c" stroke-width="2.5"/>
+        <line x1="400" y1="220" x2="400" y2="660" stroke="#e5b869" stroke-width="1.2" opacity="0.55"/>
+        <text x="400" y="135" text-anchor="middle" fill="#e5b869" font-family="sans-serif" font-size="20" letter-spacing="10">EVERY SECRET CASTS A SHADOW</text>
+        <text x="400" y="810" text-anchor="middle" fill="#fbf5e8" font-family="Georgia, serif" font-size="76" font-weight="700" letter-spacing="10">VELVET</text>
+        <text x="400" y="878" text-anchor="middle" fill="#e5b869" font-family="Georgia, serif" font-size="44" letter-spacing="14">SHADOW</text>
+      </svg>
+    `);
+
+    const POSTER_COMING_SOON = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+        <defs>
+          <linearGradient id="obs" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1f2536"/>
+            <stop offset="50%" stop-color="#131622"/>
+            <stop offset="100%" stop-color="#07080d"/>
+          </linearGradient>
+        </defs>
+        <rect width="800" height="1200" fill="url(#obs)"/>
+        <circle cx="400" cy="430" r="230" fill="none" stroke="#e5b869" stroke-width="1.8" opacity="0.5"/>
+        <circle cx="400" cy="430" r="170" fill="none" stroke="#e5b869" stroke-width="1" stroke-dasharray="6 8" opacity="0.6"/>
+        <path d="M220 620 A180 180 0 0 1 580 620 Z" fill="#090b12" stroke="#e5b869" stroke-width="2"/>
+        <line x1="400" y1="160" x2="400" y2="450" stroke="#f7d996" stroke-width="3" opacity="0.7"/>
+        <text x="400" y="128" text-anchor="middle" fill="#e5b869" font-family="sans-serif" font-size="20" letter-spacing="12">COMING THIS WINTER</text>
+        <text x="400" y="780" text-anchor="middle" fill="#f7f4ec" font-family="Georgia, serif" font-size="58" font-weight="700" letter-spacing="8">THE GRAND</text>
+        <text x="400" y="844" text-anchor="middle" fill="#e5b869" font-family="Georgia, serif" font-size="44" letter-spacing="10">OBSERVATORY</text>
+      </svg>
+    `);
+
+    const players = [
+      {
+        entity_id: "media_player.home_theater_plex",
+        name: "Home Theater",
+        app_name: "Plex",
+        state: "playing",
+        title: "Solaris Horizon",
+        subtitle: "Home Theater",
+        content_type: "movie",
+        badges: ["FEATURE FILM", "PLEX", "4K UHD", "DOLBY ATMOS"],
+        poster_url: POSTER_SOLARIS,
+        duration: 8040,
+        position: 2892,
+        position_updated_at: new Date().toISOString(),
+      },
+      {
+        entity_id: "media_player.living_room_apple_tv",
+        name: "Living Room",
+        app_name: "Apple TV+",
+        state: "paused",
+        title: "Midnight Frequency",
+        subtitle: "S02 · E07 — The Last Signal",
+        content_type: "episode",
+        badges: ["EPISODE", "APPLE TV+", "DOLBY VISION"],
+        poster_url: ART_MIDNIGHT_LANDSCAPE,
+        duration: 3420,
+        position: 1120,
+        position_updated_at: new Date().toISOString(),
+      },
+      {
+        entity_id: "media_player.bedroom_jellyfin",
+        name: "Bedroom",
+        app_name: "Jellyfin",
+        state: "idle",
+        title: "Velvet Shadow",
+        subtitle: "Bedroom",
+        content_type: "movie",
+        badges: ["FEATURE FILM", "JELLYFIN", "1080P", "SURROUND"],
+        poster_url: POSTER_NOIR,
+        duration: 6780,
+        position: 940,
+        position_updated_at: new Date().toISOString(),
+      },
+    ];
+
+    const fallbacks = [
+      {
+        title: "The Grand Observatory",
+        subtitle: "Coming This Winter · 4K Laser Projection",
+        tagline: "COMING SOON",
+        image_url: POSTER_COMING_SOON,
+        accent: "gold",
+      },
+      {
+        title: "FEATURE PRESENTATION",
+        subtitle: "Waiting for the next showing",
+        tagline: "HOME THEATER LIGHTBOX",
+        image_url: "",
+        accent: "gold",
+      },
+      {
+        title: "COMING SOON",
+        subtitle: "Matinee & Evening Showings",
+        tagline: "LIGHTS DOWN · SOUND UP",
+        image_url: "",
+        accent: "crimson",
+      },
+    ];
+
+    let pinnedPlayerId = null;
+    let fallbackIndex = 0;
+
+    const card = document.getElementById("posterCard");
+    const viewportFrame = document.getElementById("viewportFrame");
+    const playersList = document.getElementById("playersList");
+    const toast = document.getElementById("toast");
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+    }
+
+    function buildSensorState() {
+      const active = players.filter((p) => p.state === "playing" || p.state === "paused");
+      let selected = null;
+      if (pinnedPlayerId) {
+        selected = active.find((p) => p.entity_id === pinnedPlayerId) || null;
+        if (!selected) pinnedPlayerId = null;
+      }
+      if (!selected) {
+        selected =
+          active.find((p) => p.state === "playing") ||
+          active.find((p) => p.state === "paused") ||
+          null;
+      }
+
+      if (selected) {
+        const isPlaying = selected.state === "playing";
+        return {
+          entity_id: "sensor.cinema_poster_now_playing",
+          state: isPlaying ? "playing" : "paused",
+          attributes: {
+            mode: isPlaying ? "playing" : "paused",
+            marquee_text: isPlaying ? "NOW SHOWING" : "INTERMISSION",
+            title: selected.title,
+            subtitle: selected.subtitle,
+            poster_url: selected.poster_url,
+            player_entity_id: selected.entity_id,
+            player_name: selected.name,
+            player_state: selected.state,
+            media_duration: selected.duration,
+            media_position: selected.position,
+            media_position_updated_at: selected.position_updated_at,
+            badges: selected.badges,
+            active_players: active.map((p) => ({
+              entity_id: p.entity_id,
+              name: p.name,
+              state: p.state,
+              title: p.title,
+              app_name: p.app_name,
+            })),
+            pinned_player: pinnedPlayerId,
+            fallback_index: fallbackIndex,
+            fallback_count: fallbacks.length,
+            fallback_accent: "gold",
+            entry_id: "demo_entry",
+            configured_players: players.map((p) => p.entity_id),
+          },
+        };
+      }
+
+      const slide = fallbacks[fallbackIndex % fallbacks.length];
+      return {
+        entity_id: "sensor.cinema_poster_now_playing",
+        state: "idle",
+        attributes: {
+          mode: "idle",
+          marquee_text: "COMING SOON",
+          title: slide.title,
+          subtitle: slide.subtitle,
+          tagline: slide.tagline,
+          poster_url: slide.image_url || null,
+          badges: slide.image_url ? ["COMING SOON"] : [],
+          active_players: [],
+          pinned_player: null,
+          fallback_index: fallbackIndex,
+          fallback_count: fallbacks.length,
+          fallback_accent: slide.accent,
+          entry_id: "demo_entry",
+          configured_players: players.map((p) => p.entity_id),
+        },
+      };
+    }
+
+    function pushHassUpdate() {
+      const sensor = buildSensorState();
+      card.hass = {
+        states: {
+          "sensor.cinema_poster_now_playing": sensor,
+        },
+        callService(domain, service, data) {
+          if (domain === "cinema_poster" && service === "select_player") {
+            pinnedPlayerId = data.entity_id;
+            showToast(`Switched lightbox to ${data.entity_id}`);
+            pushHassUpdate();
+            renderControls();
+          } else if (domain === "cinema_poster" && service === "next_fallback") {
+            fallbackIndex = (fallbackIndex + 1) % fallbacks.length;
+            showToast(`Standby slide ${fallbackIndex + 1} / ${fallbacks.length}`);
+            pushHassUpdate();
+          } else if (domain === "media_player" && service === "media_play_pause") {
+            const p = players.find((item) => item.entity_id === data.entity_id);
+            if (p) {
+              p.state = p.state === "playing" ? "paused" : "playing";
+              p.position_updated_at = new Date().toISOString();
+              showToast(`${p.name}: ${p.state.toUpperCase()}`);
+              pushHassUpdate();
+              renderControls();
+            }
+          } else {
+            showToast(`Service: ${domain}.${service}`);
+          }
+        },
+      };
+    }
+
+    function applyCardConfig() {
+      card.setConfig({
+        type: "custom:cinema-poster-card",
+        entity: "sensor.cinema_poster_now_playing",
+        theme: document.getElementById("optTheme").value,
+        panel_mode: true,
+        poster_fit: document.getElementById("optFit").value,
+        glow_intensity: document.getElementById("optGlow").value,
+        show_clock: document.getElementById("optClock").value,
+        tap_action: document.getElementById("optTap").value,
+        show_marquee: true,
+        show_progress: true,
+        show_badges: true,
+        show_player_switcher: true,
+      });
+
+      const vp = document.getElementById("optViewport").value;
+      viewportFrame.classList.toggle("widescreen", vp === "widescreen");
+    }
+
+    function renderControls() {
+      playersList.innerHTML = "";
+      players.forEach((p) => {
+        const el = document.createElement("div");
+        el.className = "player-card";
+        el.innerHTML = `
+          <div class="player-head">
+            <span class="player-name">${p.name} (${p.app_name})</span>
+          </div>
+          <div class="player-meta">${p.title}</div>
+          <div class="btn-group">
+            <button type="button" data-state="playing" class="${p.state === "playing" ? "active" : ""}">Play</button>
+            <button type="button" data-state="paused" class="${p.state === "paused" ? "active" : ""}">Pause</button>
+            <button type="button" data-state="idle" class="${p.state === "idle" ? "active" : ""}">Idle</button>
+          </div>
+        `;
+        el.querySelectorAll("button").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            p.state = btn.getAttribute("data-state");
+            p.position_updated_at = new Date().toISOString();
+            pushHassUpdate();
+            renderControls();
+          });
+        });
+        playersList.appendChild(el);
+      });
+    }
+
+    document.getElementById("btnAllIdle").addEventListener("click", () => {
+      players.forEach((p) => {
+        p.state = "idle";
+      });
+      pinnedPlayerId = null;
+      pushHassUpdate();
+      renderControls();
+    });
+
+    document.getElementById("btnNextFallback").addEventListener("click", () => {
+      fallbackIndex = (fallbackIndex + 1) % fallbacks.length;
+      pushHassUpdate();
+    });
+
+    card.addEventListener("hass-more-info", (ev) => {
+      showToast(`Home Assistant more-info: ${ev.detail.entityId}`);
+    });
+
+    ["optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", applyCardConfig);
+    });
+
+    // Wait for custom element definition, then initialize
+    customElements.whenDefined("cinema-poster-card").then(() => {
+      applyCardConfig();
+      renderControls();
+      pushHassUpdate();
+    });
+  </script>
+</body>
+</html>

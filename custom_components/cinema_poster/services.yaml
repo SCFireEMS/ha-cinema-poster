@@ -1,0 +1,51 @@
+select_player:
+  name: Select media player
+  description: Pin a specific watched media player to display on the Cinema Poster dashboard until it stops playing or the override is cleared.
+  fields:
+    entity_id:
+      name: Media Player
+      description: The entity ID of the media_player to prioritize.
+      required: true
+      example: media_player.home_theater_plex
+      selector:
+        entity:
+          domain: media_player
+    entry_id:
+      name: Config Entry ID
+      description: Optional Cinema Poster config entry ID if you have multiple Cinema Poster instances.
+      required: false
+      selector:
+        text:
+
+clear_override:
+  name: Clear player override
+  description: Return the Cinema Poster display to automatic media player priority order.
+  fields:
+    entry_id:
+      name: Config Entry ID
+      description: Optional Cinema Poster config entry ID.
+      required: false
+      selector:
+        text:
+
+next_fallback:
+  name: Next standby poster
+  description: Immediately advance to the next "Coming Soon" fallback poster.
+  fields:
+    entry_id:
+      name: Config Entry ID
+      description: Optional Cinema Poster config entry ID.
+      required: false
+      selector:
+        text:
+
+refresh:
+  name: Refresh poster state
+  description: Force an immediate re-evaluation of all watched media players.
+  fields:
+    entry_id:
+      name: Config Entry ID
+      description: Optional Cinema Poster config entry ID.
+      required: false
+      selector:
+        text:

@@ -1,0 +1,53 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Cinema Poster",
+        "description": "Choose the media players to watch (in priority order) and customize your theater lightbox marquee and Coming Soon standby posters.",
+        "data": {
+          "name": "Display Name",
+          "media_players": "Media Players (priority order)",
+          "marquee_playing": "Playing Marquee Header",
+          "marquee_paused": "Paused Marquee Header",
+          "marquee_idle": "Standby Marquee Header",
+          "include_paused": "Keep displaying paused players",
+          "idle_timeout": "Grace period before standby",
+          "fallback_interval": "Standby poster rotation interval",
+          "fallback_posters": "Coming Soon / Fallback Posters (one per line)"
+        },
+        "data_description": {
+          "media_players": "The first actively playing player is displayed. When multiple players are active, you can switch rooms directly on the poster card.",
+          "fallback_posters": "Enter one per line as '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank to use built-in cinema marquee slides."
+        }
+      }
+    },
+    "error": {
+      "no_media_players": "Select at least one media player entity."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure Cinema Poster",
+        "description": "Update watched media players, marquee headers, timing, and Coming Soon fallback posters.",
+        "data": {
+          "media_players": "Media Players (priority order)",
+          "marquee_playing": "Playing Marquee Header",
+          "marquee_paused": "Paused Marquee Header",
+          "marquee_idle": "Standby Marquee Header",
+          "include_paused": "Keep displaying paused players",
+          "idle_timeout": "Grace period before standby",
+          "fallback_interval": "Standby poster rotation interval",
+          "fallback_posters": "Coming Soon / Fallback Posters (one per line)"
+        },
+        "data_description": {
+          "media_players": "The first actively playing player is displayed. Reorder or add/remove players anytime.",
+          "fallback_posters": "One per line: '/local/posters/movie.jpg' or 'Title | Subtitle | /local/posters/movie.jpg | Optional Tagline'. Leave blank for built-in cinema slides."
+        }
+      }
+    },
+    "error": {
+      "no_media_players": "Select at least one media player entity."
+    }
+  }
+}
