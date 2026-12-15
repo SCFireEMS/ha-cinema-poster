@@ -18,8 +18,12 @@ Turn any Home Assistant dashboard, wall-mounted tablet, or theater display into 
 
 You can preview and interact with the actual Lovelace card right now in any browser (no Home Assistant instance or build step required):
 
-1. Double-click or open `preview/index.html` directly in Chrome, Safari, or Firefox.
-2. Toggle **Play / Pause / Idle** across simulated media players, test portrait vs. landscape artwork framing, switch themes, and cycle **Coming Soon** standby posters.
+1. From the project root, start a quick local web server (browsers like Safari block loading `../custom_components/...` directly over `file://`):
+   ```bash
+   python3 -m http.server 8765
+   ```
+2. Open `http://127.0.0.1:8765/preview/index.html` in your browser.
+3. Toggle **Play / Pause / Idle** across simulated media players, test portrait vs. landscape artwork framing, switch themes, and cycle **Coming Soon** standby posters.
 
 ---
 

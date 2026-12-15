@@ -296,7 +296,10 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="../custom_components/cinema_poster/www/cinema-poster-card.js"></script>
+  <script
+    src="../custom_components/cinema_poster/www/cinema-poster-card.js"
+    onerror="window.__cpCardLoadFailed = true;"
+  ></script>
   <script>
     // Procedural SVG movie posters so the preview works offline with rich artwork
     function svgDataUri(svg) {
@@ -304,7 +307,7 @@
     }
 
     const POSTER_SOLARIS = svgDataUri(`
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
         <defs>
           <radialGradient id="sky" cx="50%" cy="32%" r="72%">
             <stop offset="0%" stop-color="#2c4d78"/>
@@ -336,7 +339,7 @@
     `);
 
     const ART_MIDNIGHT_LANDSCAPE = svgDataUri(`
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
         <defs>
           <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#0b1f2a"/>
@@ -359,7 +362,7 @@
     `);
 
     const POSTER_NOIR = svgDataUri(`
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
         <defs>
           <radialGradient id="crim" cx="50%" cy="35%" r="70%">
             <stop offset="0%" stop-color="#7c1824"/>
@@ -379,7 +382,7 @@
     `);
 
     const POSTER_COMING_SOON = svgDataUri(`
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
+      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
         <defs>
           <linearGradient id="obs" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#1f2536"/>
@@ -657,12 +660,26 @@
       document.getElementById(id).addEventListener("change", applyCardConfig);
     });
 
-    // Wait for custom element definition, then initialize
-    customElements.whenDefined("cinema-poster-card").then(() => {
-      applyCardConfig();
-      renderControls();
-      pushHassUpdate();
-    });
+    renderControls();
+
+    if (window.__cpCardLoadFailed || !customElements.get("cinema-poster-card")) {
+      viewportFrame.innerHTML = `
+        <div style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px;border:1px solid rgba(229,184,105,0.35);border-radius:14px;background:rgba(20,22,27,0.9);gap:12px;">
+          <div style="color:#e5b869;font-size:16px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;">Local File Blocked by Browser</div>
+          <p style="margin:0;color:#b4b6c2;font-size:14px;line-height:1.5;max-width:40ch;">
+            Your browser blocked loading <code>../custom_components/cinema_poster/www/cinema-poster-card.js</code> over <code>file://</code>.
+            Start a quick local server from the repo folder instead:
+          </p>
+          <pre style="margin:4px 0 0;padding:10px 14px;border-radius:8px;background:#0a0b0e;border:1px solid rgba(255,255,255,0.12);color:#fbe1a8;font-size:12px;user-select:all;">python3 -m http.server 8765</pre>
+          <p style="margin:0;color:#989aa6;font-size:13px;">Then open <code>http://127.0.0.1:8765/preview/index.html</code></p>
+        </div>
+      `;
+    } else {
+      customElements.whenDefined("cinema-poster-card").then(() => {
+        applyCardConfig();
+        pushHassUpdate();
+      });
+    }
   </script>
 </body>
 </html>
