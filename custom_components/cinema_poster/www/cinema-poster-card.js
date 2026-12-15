@@ -6,7 +6,7 @@
  * custom integration sensor or directly with media_player entities.
  */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 
 const DEFAULT_CONFIG = {
   entity: "",
@@ -102,16 +102,40 @@ function titleFromUrl(url) {
   return words.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
+function cleanDisplayMovieTitle(raw) {
+  const text = String(raw || "").trim();
+  const yearMatch = text.match(/\s*[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]\s*$/);
+  if (yearMatch) {
+    return {
+      title: text.slice(0, yearMatch.index).trim() || text,
+      year: yearMatch[1],
+    };
+  }
+  return { title: text, year: null };
+}
+
 function parsePosterLine(line) {
   const parts = line.split("|").map((p) => p.trim());
   if (parts.length === 1) {
     if (!parts[0]) return null;
+    if (looksLikeUrl(parts[0])) {
+      return {
+        title: titleFromUrl(parts[0]),
+        subtitle: "Coming Soon",
+        image_url: parts[0],
+        tagline: "",
+        accent: "gold",
+        tmdb_query: "",
+      };
+    }
+    const { title, year } = cleanDisplayMovieTitle(parts[0]);
     return {
-      title: titleFromUrl(parts[0]),
-      subtitle: "Coming Soon",
-      image_url: parts[0],
+      title,
+      subtitle: year ? `Coming Soon · ${year}` : "Coming Soon",
+      image_url: "",
       tagline: "",
       accent: "gold",
+      tmdb_query: parts[0],
     };
   }
   if (parts.length === 2) {
@@ -122,24 +146,29 @@ function parsePosterLine(line) {
         image_url: parts[1],
         tagline: "",
         accent: "gold",
+        tmdb_query: "",
       };
     }
+    const { title } = cleanDisplayMovieTitle(parts[0]);
     return {
-      title: parts[0],
+      title,
       subtitle: parts[1],
       image_url: "",
       tagline: "",
       accent: "gold",
+      tmdb_query: parts[0],
     };
   }
   const [title, subtitle, imageUrl, tagline = ""] = parts;
   if (!title && !imageUrl) return null;
+  const cleaned = title && !imageUrl ? cleanDisplayMovieTitle(title).title : title;
   return {
-    title: title || titleFromUrl(imageUrl),
+    title: cleaned || titleFromUrl(imageUrl),
     subtitle: subtitle || "",
     image_url: imageUrl || "",
     tagline: tagline || "",
     accent: "gold",
+    tmdb_query: title && !imageUrl ? title : "",
   };
 }
 
@@ -151,6 +180,7 @@ function parseFallbackPosters(raw) {
       if (entry && typeof entry === "object") {
         const imageUrl = String(entry.image_url || "").trim();
         const title = String(entry.title || "").trim();
+        const tmdbQuery = String(entry.tmdb_query || "").trim() || (!imageUrl && title ? title : "");
         if (imageUrl || title) {
           items.push({
             title: title || titleFromUrl(imageUrl),
@@ -158,6 +188,7 @@ function parseFallbackPosters(raw) {
             image_url: imageUrl,
             tagline: String(entry.tagline || "").trim(),
             accent: String(entry.accent || "gold").trim() || "gold",
+            tmdb_query: tmdbQuery,
           });
         }
       } else if (typeof entry === "string" && entry.trim()) {
@@ -1454,6 +1485,45 @@ class CinemaPosterCard extends HTMLElement {
       });
   }
 
+  _resolveCustomFallbacksViaTmdb() {
+    if (
+      !this._hasCustomFallbacks ||
+      this._config.tmdb_mode === "never" ||
+      !this._hass ||
+      typeof this._hass.callWS !== "function"
+    ) {
+      return;
+    }
+
+    for (const slide of this._parsedFallbacks) {
+      const query = String(slide.tmdb_query || "").trim();
+      if (!query || slide.image_url) continue;
+
+      const cacheKey = `fallback:${query.toLowerCase()}`;
+      if (this._tmdbCache.has(cacheKey)) {
+        const resp = this._tmdbCache.get(cacheKey);
+        const meta = resp?.result;
+        if (resp?.enabled && meta && meta.poster_url) {
+          slide.image_url = meta.poster_url;
+          if (meta.title) slide.title = meta.title;
+          if (!slide.subtitle || slide.subtitle.startsWith("Coming Soon")) {
+            const bits = [
+              meta.release_year,
+              meta.runtime,
+              meta.rating ? `★ ${Number(meta.rating).toFixed(1)}` : null,
+            ].filter(Boolean);
+            if (bits.length > 0) slide.subtitle = bits.join(" · ");
+          }
+          if (!slide.tagline && meta.tagline) {
+            slide.tagline = meta.tagline;
+          }
+        }
+      } else {
+        this._requestTmdbLookup(cacheKey, { title: query });
+      }
+    }
+  }
+
   _extractSnapshot() {
     if (!this._hass || !this._hass.states) {
       return null;
@@ -1532,6 +1602,7 @@ class CinemaPosterCard extends HTMLElement {
     }
 
     if (!chosen) {
+      this._resolveCustomFallbacksViaTmdb();
       this._requestTmdbUpcomingIfNeeded();
       const fallbacks = this._parsedFallbacks || BUILTIN_FALLBACK_POSTERS;
       const count = fallbacks.length;
@@ -2455,11 +2526,11 @@ class CinemaPosterCardEditor extends HTMLElement {
                 </div>
               </div>
               <div class="field">
-                <label for="fallback_posters">Coming Soon / Fallback Posters (one per line)</label>
-                <textarea id="fallback_posters" placeholder="/local/posters/dune.jpg&#10;Interstellar | Coming Friday | /local/posters/interstellar.jpg">${escapeHtml(
+                <label for="fallback_posters">Coming Soon Movies / Posters (one per line)</label>
+                <textarea id="fallback_posters" placeholder="Dune: Part Two&#10;Interstellar (2014) | Friday Night Feature&#10;/local/posters/custom.jpg">${escapeHtml(
                   fallbackText
                 )}</textarea>
-                <p class="hint">Leave blank to rotate the built-in Art Deco cinema marquee slides.</p>
+                <p class="hint">Enter movie or show names (pulled automatically from TMDB) or /local/... image paths. Leave blank for TMDB Upcoming or built-in cinema slides.</p>
               </div>
             `
             : ""

@@ -141,7 +141,8 @@
       color: var(--muted);
     }
 
-    select {
+    select,
+    textarea {
       width: 100%;
       padding: 8px 9px;
       border-radius: 7px;
@@ -149,6 +150,13 @@
       background: #0d0f13;
       color: var(--text);
       font-size: 13px;
+      font-family: inherit;
+    }
+
+    textarea {
+      min-height: 78px;
+      resize: vertical;
+      line-height: 1.4;
     }
 
     .stage-wrap {
@@ -306,7 +314,14 @@
     </div>
 
     <div class="section">
-      <div class="section-title">Standby Rotation</div>
+      <div class="section-title">Coming Soon Movie List (TMDB Lookup)</div>
+      <label class="field">
+        Movies (one per line)
+        <textarea id="optComingSoon">The Grand Observatory
+Velvet Shadow | Friday Night Noir
+Solaris Horizon (2026)
+Midnight Frequency | Coming Next Week</textarea>
+      </label>
       <button type="button" id="btnNextFallback">Cycle Next "Coming Soon" Poster</button>
     </div>
   </aside>
@@ -427,6 +442,26 @@
       </svg>
     `);
 
+    const POSTER_COMING_SOON = svgDataUri(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
+        <defs>
+          <linearGradient id="obs" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1f2536"/>
+            <stop offset="50%" stop-color="#131622"/>
+            <stop offset="100%" stop-color="#07080d"/>
+          </linearGradient>
+        </defs>
+        <rect width="800" height="1200" fill="url(#obs)"/>
+        <circle cx="400" cy="430" r="230" fill="none" stroke="#e5b869" stroke-width="1.8" opacity="0.5"/>
+        <circle cx="400" cy="430" r="170" fill="none" stroke="#e5b869" stroke-width="1" stroke-dasharray="6 8" opacity="0.6"/>
+        <path d="M220 620 A180 180 0 0 1 580 620 Z" fill="#090b12" stroke="#e5b869" stroke-width="2"/>
+        <line x1="400" y1="160" x2="400" y2="450" stroke="#f7d996" stroke-width="3" opacity="0.7"/>
+        <text x="400" y="128" text-anchor="middle" fill="#e5b869" font-family="sans-serif" font-size="20" letter-spacing="12">COMING THIS WINTER</text>
+        <text x="400" y="780" text-anchor="middle" fill="#f7f4ec" font-family="Georgia, serif" font-size="58" font-weight="700" letter-spacing="8">THE GRAND</text>
+        <text x="400" y="844" text-anchor="middle" fill="#e5b869" font-family="Georgia, serif" font-size="44" letter-spacing="10">OBSERVATORY</text>
+      </svg>
+    `);
+
     const SIMULATED_TMDB = {
       "solaris horizon": {
         tmdb_id: 90001,
@@ -458,27 +493,17 @@
         rating: 7.9,
         runtime: "1h 53m",
       },
+      "the grand observatory": {
+        tmdb_id: 90004,
+        media_type: "movie",
+        title: "The Grand Observatory",
+        poster_url: POSTER_COMING_SOON,
+        tagline: "Look closer at the stars.",
+        release_year: "2026",
+        rating: 8.8,
+        runtime: "2h 22m",
+      },
     };
-
-    const POSTER_COMING_SOON = svgDataUri(`
-      <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200" viewBox="0 0 800 1200">
-        <defs>
-          <linearGradient id="obs" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1f2536"/>
-            <stop offset="50%" stop-color="#131622"/>
-            <stop offset="100%" stop-color="#07080d"/>
-          </linearGradient>
-        </defs>
-        <rect width="800" height="1200" fill="url(#obs)"/>
-        <circle cx="400" cy="430" r="230" fill="none" stroke="#e5b869" stroke-width="1.8" opacity="0.5"/>
-        <circle cx="400" cy="430" r="170" fill="none" stroke="#e5b869" stroke-width="1" stroke-dasharray="6 8" opacity="0.6"/>
-        <path d="M220 620 A180 180 0 0 1 580 620 Z" fill="#090b12" stroke="#e5b869" stroke-width="2"/>
-        <line x1="400" y1="160" x2="400" y2="450" stroke="#f7d996" stroke-width="3" opacity="0.7"/>
-        <text x="400" y="128" text-anchor="middle" fill="#e5b869" font-family="sans-serif" font-size="20" letter-spacing="12">COMING THIS WINTER</text>
-        <text x="400" y="780" text-anchor="middle" fill="#f7f4ec" font-family="Georgia, serif" font-size="58" font-weight="700" letter-spacing="8">THE GRAND</text>
-        <text x="400" y="844" text-anchor="middle" fill="#e5b869" font-family="Georgia, serif" font-size="44" letter-spacing="10">OBSERVATORY</text>
-      </svg>
-    `);
 
     const players = [
       {
@@ -689,11 +714,12 @@
             if (!tmdbEnabled) {
               return { enabled: false, poster_mode: "disabled", result: null };
             }
-            const key = String(msg.series_title || msg.title || "").trim().toLowerCase();
+            const rawKey = String(msg.series_title || msg.title || "").trim().toLowerCase();
+            const cleanKey = rawKey.replace(/\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$/, "").trim();
             return {
               enabled: true,
               poster_mode: "prefer_tmdb",
-              result: SIMULATED_TMDB[key] || null,
+              result: SIMULATED_TMDB[cleanKey] || SIMULATED_TMDB[rawKey] || null,
             };
           }
           if (msg.type === "cinema_poster/upcoming") {
@@ -732,6 +758,7 @@
 
     function applyCardConfig() {
       const selectedEntity = document.getElementById("optSourceEntity").value;
+      const comingSoonText = document.getElementById("optComingSoon").value;
       card.setConfig({
         type: "custom:cinema-poster-card",
         entity: selectedEntity,
@@ -747,7 +774,7 @@
         show_badges: true,
         show_tagline: true,
         show_player_switcher: true,
-        fallback_posters: fallbacks,
+        fallback_posters: comingSoonText,
         fallback_interval: 30,
       });
 
@@ -806,9 +833,9 @@
       showToast(`Home Assistant more-info: ${ev.detail.entityId}`);
     });
 
-    ["optSourceEntity", "optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap", "optTmdb"].forEach((id) => {
+    ["optSourceEntity", "optTheme", "optViewport", "optFit", "optGlow", "optClock", "optTap", "optTmdb", "optComingSoon"].forEach((id) => {
       document.getElementById(id).addEventListener("change", () => {
-        if (id === "optTmdb" && card._tmdbCache) {
+        if ((id === "optTmdb" || id === "optComingSoon") && card._tmdbCache) {
           card._tmdbCache.clear();
         }
         applyCardConfig();

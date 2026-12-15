@@ -194,6 +194,21 @@ class TestFallbackPosterParser(unittest.TestCase):
         self.assertEqual(parsed[2]["title"], "Blade Runner 2049")
         self.assertEqual(parsed[2]["image_url"], "/local/posters/br2049.jpg")
 
+    def test_parses_movie_names_for_tmdb_lookup(self) -> None:
+        raw = """
+        Dune: Part Two
+        Interstellar (2014) | Friday Night Feature
+        """
+        parsed = parse_fallback_posters(raw)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["title"], "Dune: Part Two")
+        self.assertEqual(parsed[0]["tmdb_query"], "Dune: Part Two")
+        self.assertEqual(parsed[0]["image_url"], "")
+        self.assertEqual(parsed[1]["title"], "Interstellar")
+        self.assertEqual(parsed[1]["subtitle"], "Friday Night Feature")
+        self.assertEqual(parsed[1]["tmdb_query"], "Interstellar (2014)")
+        self.assertEqual(parsed[1]["image_url"], "")
+
 
 class TestCinemaPosterCoordinator(unittest.TestCase):
     """Verify priority selection, metadata normalization, and overrides."""

@@ -11,12 +11,23 @@ from tests.test_coordinator import _install_ha_stubs_if_needed
 
 _install_ha_stubs_if_needed()
 
+from custom_components.cinema_poster.const import (  # noqa: E402
+    CONF_FALLBACK_POSTERS,
+    CONF_IDLE_TIMEOUT,
+    CONF_MEDIA_PLAYERS,
+    MODE_IDLE,
+)
+from custom_components.cinema_poster.coordinator import (  # noqa: E402
+    CinemaPosterCoordinator,
+)
 from custom_components.cinema_poster.tmdb import (  # noqa: E402
     TMDBClient,
     build_image_url,
     clean_media_title,
     format_runtime,
 )
+from homeassistant.config_entries import ConfigEntry  # noqa: E402
+from homeassistant.core import HomeAssistant  # noqa: E402
 
 
 class _FakeResponse:
@@ -156,6 +167,56 @@ class TestTMDBClient(unittest.TestCase):
         )
         self.assertIn("Authorization", session.calls[0][2])
         self.assertTrue(session.calls[0][2]["Authorization"].startswith("Bearer "))
+
+    def test_coordinator_resolves_coming_soon_movie_names(self) -> None:
+        session = _FakeSession(
+            {
+                "/search/multi": {
+                    "results": [
+                        {
+                            "id": 693134,
+                            "media_type": "movie",
+                            "title": "Dune: Part Two",
+                            "release_date": "2024-02-27",
+                            "poster_path": "/dune2.jpg",
+                            "popularity": 180.0,
+                            "vote_count": 5000,
+                        }
+                    ]
+                },
+                "/movie/693134": {
+                    "id": 693134,
+                    "title": "Dune: Part Two",
+                    "tagline": "Long live the fighters.",
+                    "release_date": "2024-02-27",
+                    "runtime": 166,
+                    "vote_average": 8.3,
+                    "poster_path": "/dune2.jpg",
+                },
+            }
+        )
+        client = TMDBClient(session, "1234567890abcdef1234567890abcdef")  # type: ignore[arg-type]
+        hass = HomeAssistant()
+        entry = ConfigEntry(
+            entry_id="entry_tmdb",
+            data={
+                CONF_MEDIA_PLAYERS: ["media_player.theater"],
+                CONF_IDLE_TIMEOUT: 0,
+                CONF_FALLBACK_POSTERS: "Dune: Part Two | Friday Night IMAX",
+            },
+        )
+        coord = CinemaPosterCoordinator(hass, entry, tmdb_client=client)
+        coord.async_recompute()
+        self.assertEqual(coord.data.mode, MODE_IDLE)
+        self.assertIsNone(coord.data.poster_url)
+
+        asyncio.run(coord._async_resolve_fallback_posters())
+        self.assertEqual(coord.data.title, "Dune: Part Two")
+        self.assertEqual(coord.data.subtitle, "Friday Night IMAX")
+        self.assertEqual(coord.data.tagline, "Long live the fighters.")
+        self.assertEqual(
+            coord.data.poster_url, "https://image.tmdb.org/t/p/w780/dune2.jpg"
+        )
 
 
 if __name__ == "__main__":

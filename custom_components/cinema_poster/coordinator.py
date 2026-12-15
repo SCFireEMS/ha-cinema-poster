@@ -50,7 +50,7 @@ from .const import (
     TMDB_MODE_FALLBACK,
     TMDB_MODE_PREFER,
 )
-from .tmdb import TMDBClient, TMDBMetadata
+from .tmdb import TMDBClient, TMDBMetadata, clean_media_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +82,8 @@ def parse_fallback_posters(raw: str | list[Any] | None) -> list[dict[str, str]]:
 
     Supports either a newline-delimited string or a list of dicts/strings.
     Each line may be:
+      - A movie or show name (resolved via TMDB): `Dune: Part Two` or `Interstellar (2014)`
+      - A movie name with custom subtitle: `Arrival | Friday Night Feature`
       - An image URL or `/local/...` path: `/local/posters/dune.jpg`
       - Pipe-delimited fields: `Title | Subtitle | Image URL`
       - Or 4 pipe-delimited fields: `Title | Subtitle | Image URL | Tagline`
@@ -98,6 +100,9 @@ def parse_fallback_posters(raw: str | list[Any] | None) -> list[dict[str, str]]:
                 title = str(entry.get("title", "")).strip()
                 subtitle = str(entry.get("subtitle", "")).strip()
                 tagline = str(entry.get("tagline", "")).strip()
+                tmdb_query = str(entry.get("tmdb_query", "")).strip()
+                if not image_url and title and not tmdb_query:
+                    tmdb_query = title
                 if image_url or title:
                     items.append(
                         {
@@ -106,6 +111,7 @@ def parse_fallback_posters(raw: str | list[Any] | None) -> list[dict[str, str]]:
                             "image_url": image_url,
                             "tagline": tagline,
                             "accent": str(entry.get("accent", "gold")).strip() or "gold",
+                            "tmdb_query": tmdb_query,
                         }
                     )
             elif isinstance(entry, str) and entry.strip():
@@ -126,22 +132,35 @@ def parse_fallback_posters(raw: str | list[Any] | None) -> list[dict[str, str]]:
 
 
 def _parse_poster_line(line: str) -> dict[str, str] | None:
-    """Parse a single fallback poster line."""
+    """Parse a single fallback poster line (movie name, URL, or pipe-delimited)."""
     parts = [part.strip() for part in line.split("|")]
     if len(parts) == 1:
-        url = parts[0]
-        if not url:
+        entry = parts[0]
+        if not entry:
             return None
+        if _looks_like_url(entry):
+            return {
+                "title": _title_from_url(entry),
+                "subtitle": "Coming Soon",
+                "image_url": entry,
+                "tagline": "",
+                "accent": "gold",
+                "tmdb_query": "",
+            }
+        # Plain movie/show name to look up on TMDB
+        cleaned_title, parsed_year = clean_media_title(entry)
+        display_title = cleaned_title or entry
         return {
-            "title": _title_from_url(url),
-            "subtitle": "Coming Soon",
-            "image_url": url,
+            "title": display_title,
+            "subtitle": f"Coming Soon · {parsed_year}" if parsed_year else "Coming Soon",
+            "image_url": "",
             "tagline": "",
             "accent": "gold",
+            "tmdb_query": entry,
         }
 
     if len(parts) == 2:
-        # Either "Title | URL" or "Title | Subtitle"
+        # Either "Title | URL" or "Movie Name | Custom Subtitle"
         if _looks_like_url(parts[1]):
             return {
                 "title": parts[0] or _title_from_url(parts[1]),
@@ -149,13 +168,16 @@ def _parse_poster_line(line: str) -> dict[str, str] | None:
                 "image_url": parts[1],
                 "tagline": "",
                 "accent": "gold",
+                "tmdb_query": "",
             }
+        cleaned_title, _year = clean_media_title(parts[0])
         return {
-            "title": parts[0],
+            "title": cleaned_title or parts[0],
             "subtitle": parts[1],
             "image_url": "",
             "tagline": "",
             "accent": "gold",
+            "tmdb_query": parts[0],
         }
 
     title = parts[0]
@@ -164,12 +186,14 @@ def _parse_poster_line(line: str) -> dict[str, str] | None:
     tagline = parts[3] if len(parts) >= 4 else ""
     if not title and not image_url:
         return None
+    cleaned_title, _year = clean_media_title(title) if title and not image_url else (title, None)
     return {
-        "title": title or _title_from_url(image_url),
+        "title": (cleaned_title or title) if title else _title_from_url(image_url),
         "subtitle": subtitle,
         "image_url": image_url,
         "tagline": tagline,
         "accent": "gold",
+        "tmdb_query": title if (title and not image_url) else "",
     }
 
 
@@ -430,13 +454,14 @@ class CinemaPosterCoordinator:
                 self._handle_media_player_event,
             )
 
-        if (
-            self.tmdb_client
-            and self.tmdb_client.configured
-            and self.tmdb_coming_soon
-            and not self._has_custom_fallbacks
-        ):
-            self.hass.async_create_task(self._async_refresh_upcoming_posters())
+        if self.tmdb_client and self.tmdb_client.configured:
+            if self._has_custom_fallbacks and any(
+                item.get("tmdb_query") and not item.get("image_url")
+                for item in self.fallback_posters
+            ):
+                self.hass.async_create_task(self._async_resolve_fallback_posters())
+            elif self.tmdb_coming_soon and not self._has_custom_fallbacks:
+                self.hass.async_create_task(self._async_refresh_upcoming_posters())
 
         if self.fallback_interval > 0:
             self._unsub_fallback_timer = async_track_time_interval(
@@ -446,6 +471,49 @@ class CinemaPosterCoordinator:
             )
 
         self.async_recompute()
+
+    async def _async_resolve_fallback_posters(self) -> None:
+        """Resolve movie/show names listed in fallback_posters via TMDB."""
+        if not self.tmdb_client or not self.tmdb_client.configured:
+            return
+
+        changed = False
+        resolved: list[dict[str, str]] = []
+        for item in self.fallback_posters:
+            query = item.get("tmdb_query", "").strip()
+            if not query or item.get("image_url"):
+                resolved.append(item)
+                continue
+
+            meta = await self.tmdb_client.async_lookup_media(query)
+            if meta and meta.poster_url:
+                updated = dict(item)
+                updated["title"] = meta.title or item.get("title", query)
+                updated["image_url"] = meta.poster_url
+                # Enrich default placeholder subtitle with release year/runtime/rating
+                sub = item.get("subtitle", "")
+                if not sub or sub.startswith("Coming Soon"):
+                    meta_bits = [
+                        b
+                        for b in (
+                            meta.release_year,
+                            meta.runtime,
+                            f"★ {meta.rating:.1f}" if meta.rating else None,
+                        )
+                        if b
+                    ]
+                    updated["subtitle"] = " · ".join(meta_bits) if meta_bits else "Coming Soon"
+                if not updated.get("tagline") and meta.tagline:
+                    updated["tagline"] = meta.tagline
+                resolved.append(updated)
+                changed = True
+            else:
+                resolved.append(item)
+
+        if changed:
+            self.fallback_posters = resolved
+            if self.data.mode == MODE_IDLE:
+                self.async_recompute()
 
     async def _async_refresh_upcoming_posters(self) -> None:
         """Populate Coming Soon slides from TMDB Upcoming Movies."""

@@ -6,7 +6,7 @@ Turn any Home Assistant dashboard, wall-mounted tablet, or theater display into 
 
 - **Native Home Assistant Custom Integration + Bundled Lovelace Card** — Set up via the UI (**Settings → Devices & Services → Add Integration → Cinema Poster**). The Lovelace card (`cinema-poster-card.js`) is automatically served and registered with Home Assistant.
 - **Works Out of the Box (`entity_picture`) + Optional TMDB Theatrical Posters** — Uses media player artwork out of the box with zero API keys, OR add a free **TMDB API Key / Read Access Token** once in the integration to automatically fetch crisp vertical theatrical movie/TV posters, taglines, release year, runtime, and star ratings across **every** single-player card and multi-player sensor (cached server-side; your API key is never exposed to the browser).
-- **Live TMDB "Coming Soon" Standby Mode** — When nothing is playing, rotate through your custom `/local/posters/...` files, live **TMDB Upcoming theatrical releases**, or built-in Art Deco cinema marquee slides alongside a crisp cinema clock.
+- **Custom "Coming Soon" Movie List or Live TMDB Upcoming** — When nothing is playing, simply type movie or TV show names (e.g. `Dune: Part Two`, `Interstellar (2014) | Friday Night Feature`) to pull their theatrical posters automatically from TMDB, mix in local `/local/posters/...` images, or leave blank to rotate live **TMDB Upcoming** releases or built-in Art Deco cinema slides.
 - **Smart Portrait & Landscape Framing** — Portrait movie posters (Plex, Jellyfin, Kodi) fill the lightbox edge-to-edge; landscape/square artwork (Apple TV, Chromecast, YouTube) automatically renders over a blurred ambient cinema backdrop so titles and faces are never awkwardly cropped.
 - **Per-Room Single Media Player OR Multi-Player Priority** — Pick a single `media_player.*` entity directly inside each card so you can run multiple independent Cinema Poster displays across different rooms in your home — OR point a card at a Cinema Poster integration sensor to combine multiple media players in priority order with one-tap room switcher pills.
 - **Classic Cinema Lightbox Styling** — Illuminated marquee header (`NOW SHOWING` / `INTERMISSION` / `COMING SOON`), backlit theater bezel, smooth crossfades, cinema format badges (`FEATURE FILM`, `EPISODE`, `PLEX`, `4K UHD`, `DOLBY ATMOS`, etc.), and a smoothly interpolated live progress bar.
@@ -77,8 +77,10 @@ tap_action: more-info   # more-info | controls | none
 glow_intensity: medium  # none | subtle | medium | strong
 fallback_interval: 30
 fallback_posters: |
-  /local/posters/dune.jpg
-  Interstellar | 10th Anniversary Screening | /local/posters/interstellar.jpg
+  Dune: Part Two
+  Interstellar (2014) | Friday Night Feature
+  Blade Runner 2049
+  /local/posters/custom_poster.jpg
 ```
 
 #### Example B: Multi-Player Priority Display (`sensor.*`)
